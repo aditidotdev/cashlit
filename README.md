@@ -31,13 +31,13 @@ npm run dev                   # API + bot (long polling)
 
 Then send `/start` to your bot.
 
-| Command                           | What                                                                                      |
-| --------------------------------- | ----------------------------------------------------------------------------------------- |
+| Command                           | What                                                                                                   |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `npm test`                        | TypeScript tests (Vitest). Postgres integration tests run when `TEST_DATABASE_URL` is set (see below). |
-| `npm run test:py`                 | Python tests (pytest via uv)                                                              |
-| `npm run lint` / `npm run format` | Biome check / fix                                                                         |
-| `npm run typecheck`               | TypeScript type check                                                                     |
-| `npm run db:generate`             | Create a SQL migration from schema changes                                                |
+| `npm run test:py`                 | Python tests (pytest via uv)                                                                           |
+| `npm run lint` / `npm run format` | Biome check / fix                                                                                      |
+| `npm run typecheck`               | TypeScript type check                                                                                  |
+| `npm run db:generate`             | Create a SQL migration from schema changes                                                             |
 
 **Test database.** Integration tests never touch the real ledger. They use `cashlit_test`, and refuse to run against a database whose name doesn't end in `_test`. Create it once, then set `TEST_DATABASE_URL` in `.env`:
 

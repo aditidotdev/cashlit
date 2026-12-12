@@ -114,3 +114,14 @@ One entry per non-obvious choice: what we decided, why, and what we gave up. New
 **Decision:** At start-up the API loads `config/*.yaml` and upserts categories and accounts by slug in one transaction. It touches only rows that changed, archives slugs that are gone, and restores ones that come back. Integration tests use a separate `cashlit_test` database (`TEST_DATABASE_URL`); the test helper refuses any database whose name doesn't end in `_test`, and integration test files run one at a time.
 **Why:** Config is the single source of truth for categories ("rules live in config, not code"), and a slug keeps its id across renames, so old transactions and Telegram buttons stay valid. A separate test database means tests that truncate tables can never touch the real ledger.
 **Trade-off:** A bad config file stops the API at start-up. That's intended: it fails with a message naming the file and field.
+
+## D-020 · Ledger write rules: one DB transaction per change, kind-checked categories (Stage 1)
+
+**Decision:** All ledger writes go through `apps/api/src/ledger/repo.ts`. Each create, edit, undo and restore locks the row, makes the change and writes exactly one `audit_log` row in the **same database transaction**, so a change without its audit entry can't exist. A patch that changes nothing writes nothing.
+- A category's kind must match the direction (expense for money out, income for money in). Flipping in/out clears a category that no longer fits, and marks the entry unconfirmed.
+- An entry is "confirmed" once it has a category.
+- `/delete_all` stamps every row with one `deleted_batch` id, so its undo restores exactly that batch and leaves entries you undid earlier alone.
+- Summaries roll sub-categories up to their top-level category and keep "uncategorised" as its own line.
+- Money is parsed and formatted with string and `BigInt` maths only. Period bounds are computed in the display time zone and queried as UTC.
+**Why:** The audit trail must be complete to be trusted, and a category like "Salary" on money going out would quietly corrupt totals. Repo-level checks repeat the API's validation on purpose: the database layer is the last line of defence when a second interface (the dashboard) arrives.
+**Trade-off:** Validation happens in two places (API and repo). The API's job is friendly error messages; the repo's is correctness.
