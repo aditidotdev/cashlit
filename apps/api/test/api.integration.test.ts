@@ -1,5 +1,6 @@
 import { Writable } from "node:stream";
 import { createLogger } from "@cashlit/shared";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
 import { loadAppConfig } from "../src/config";
@@ -8,6 +9,8 @@ import type { Db } from "../src/db/client";
 import { createQuickLogParser } from "../src/ledger/quicklog";
 import { createLedgerRepo } from "../src/ledger/repo";
 import { syncReferenceData } from "../src/ledger/sync";
+import type { ExportEmail, Mailer } from "../src/mailer";
+import { createSettingsRepo } from "../src/settings";
 import { createStatusRepo } from "../src/status";
 import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
 
@@ -19,6 +22,13 @@ describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
   const config = loadAppConfig();
   let conn: { db: Db; close: () => Promise<void> };
   let app: ReturnType<typeof buildApp>;
+  const cipher = createCipher({ dataKey: "a1".repeat(32), indexKey: "b2".repeat(32) });
+  const sent: ExportEmail[] = [];
+  const mailer: Mailer = {
+    sendExport: async (mail) => {
+      sent.push(mail);
+    },
+  };
 
   beforeAll(async () => {
     conn = await openTestDb();
@@ -30,15 +40,12 @@ describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
       internalToken: TOKEN,
       statusRepo: createStatusRepo(conn.db),
       ledger: {
-        repo: createLedgerRepo(
-          conn.db,
-          createCipher({ dataKey: "a1".repeat(32), indexKey: "b2".repeat(32) }),
-          config,
-        ),
+        repo: createLedgerRepo(conn.db, cipher, config),
         config,
         parseQuickLog: createQuickLogParser(config),
         now: () => NOW,
       },
+      exports: { settings: createSettingsRepo(conn.db, cipher), mailer },
     });
   });
   afterAll(async () => {
@@ -131,5 +138,84 @@ describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
     await quickLog("90 lunch yesterday");
     expect((await summary("today")).count).toBe(0);
     expect((await summary("week")).debit.total).toBe("₹90");
+  });
+
+  it("exports active rows by email with the address stored encrypted", async () => {
+    sent.length = 0;
+    const noEmail = await app.inject({ method: "POST", url: "/v1/export", headers });
+    expect([noEmail.statusCode, noEmail.json()]).toEqual([409, { error: "no_export_email" }]);
+
+    const put = await app.inject({
+      method: "PUT",
+      url: "/v1/settings/export-email",
+      headers,
+      payload: { email: "rohit.k@gmail.com" },
+    });
+    expect(put.json()).toEqual({ email: "r***@gmail.com" });
+    const stored = await conn.db.execute<{ value_enc: string }>(
+      sql`select value_enc from user_settings where key = 'export_email'`,
+    );
+    expect(stored[0]?.value_enc).toMatch(/^v1\./);
+    expect(JSON.stringify(stored)).not.toContain("rohit");
+
+    await quickLog("250 masala chai to Ramesh", "tg:2:1");
+    const gone = (await quickLog("30 undone snack", "tg:2:2")).json().transaction.id;
+    await quickLog("40 =HYPERLINK chai", "tg:2:3");
+    await app.inject({ method: "DELETE", url: `/v1/transactions/${gone}`, headers });
+
+    const count = await app.inject({ method: "GET", url: "/v1/transactions/count", headers });
+    expect(count.json()).toEqual({ count: 2 });
+
+    const res = await app.inject({ method: "POST", url: "/v1/export", headers });
+    expect(res.json()).toEqual({ rows: 2, to: "r***@gmail.com" });
+    expect(sent).toHaveLength(1);
+    const mail = sent[0] as ExportEmail;
+    expect(mail.to).toBe("rohit.k@gmail.com");
+    expect(mail.filename).toBe("cashlit-export-2026-12-13.csv");
+    const lines = mail.csv.split("\r\n");
+    expect(lines).toHaveLength(4); // header, 2 rows, trailing empty
+    // Same timestamp, so the order between the two rows falls back to their random ids.
+    expect(lines).toContainEqual(
+      expect.stringContaining(
+        "2026-12-13 14:00,250.00,debit,Chai & snacks,Food,upi,SBI savings,Ramesh,masala chai",
+      ),
+    );
+    expect(lines).toContainEqual(expect.stringContaining(",'=HYPERLINK chai,"));
+  });
+
+  it("delete-all hides everything and undo brings back only that batch", async () => {
+    await quickLog("250 chai", "tg:3:1");
+    const early = (await quickLog("90 lunch", "tg:3:2")).json().transaction.id;
+    await app.inject({ method: "DELETE", url: `/v1/transactions/${early}`, headers });
+
+    const refused = await app.inject({
+      method: "POST",
+      url: "/v1/delete-all",
+      headers,
+      payload: { confirm: "yes" },
+    });
+    expect(refused.statusCode).toBe(400);
+
+    const del = await app.inject({
+      method: "POST",
+      url: "/v1/delete-all",
+      headers,
+      payload: { confirm: "DELETE ALL" },
+    });
+    expect(del.json()).toMatchObject({ count: 1 });
+    expect((await summary("today")).count).toBe(0);
+
+    const undo = await app.inject({
+      method: "POST",
+      url: "/v1/restore-all",
+      headers,
+      payload: { batchId: del.json().batchId },
+    });
+    expect(undo.json()).toEqual({ count: 1 });
+    expect((await summary("today")).debit.total).toBe("₹250"); // lunch stays undone
+
+    // Rows are never removed.
+    const total = await conn.db.execute<{ n: string }>(sql`select count(*) as n from transactions`);
+    expect(total[0]?.n).toBe("2");
   });
 });

@@ -4,6 +4,7 @@ import type { ApiClient } from "./api-client";
 import { ownerOnly } from "./auth";
 import { registerCallbacks } from "./handlers/callbacks";
 import { registerCommands } from "./handlers/commands";
+import { registerExportCommands } from "./handlers/export";
 import { registerMessageHandlers } from "./handlers/messages";
 import type { HandlerDeps } from "./handlers/shared";
 import { PendingInput } from "./pending";
@@ -48,6 +49,7 @@ export function createBot(deps: BotDeps): Bot {
 
   // Order matters: commands, then buttons, then plain text (pending edit or quick log).
   registerCommands(bot, handlerDeps);
+  registerExportCommands(bot, handlerDeps);
   registerCallbacks(bot, handlerDeps);
   registerMessageHandlers(bot, handlerDeps);
 

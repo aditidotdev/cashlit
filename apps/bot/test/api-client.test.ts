@@ -149,6 +149,39 @@ describe("api client: ledger calls", () => {
     expect(seen.url).toBe("http://api/v1/categories?kind=expense");
   });
 
+  it("export email: get, save, and 'invalid' for a 400", async () => {
+    expect(await recorder(200, { email: null }).api.getExportEmail()).toBeNull();
+    const ok = recorder(200, { email: "r***@gmail.com" });
+    expect(await ok.api.setExportEmail("rohit.k@gmail.com")).toEqual({
+      kind: "saved",
+      masked: "r***@gmail.com",
+    });
+    expect(ok.seen).toMatchObject({ method: "PUT", url: "http://api/v1/settings/export-email" });
+    expect(JSON.parse(ok.seen.body as string)).toEqual({ email: "rohit.k@gmail.com" });
+    const bad = recorder(400, { error: "invalid", field: "email" });
+    expect(await bad.api.setExportEmail("nope")).toEqual({ kind: "invalid" });
+  });
+
+  it("sendExport surfaces the API's code (503 email_not_configured)", async () => {
+    await expect(
+      recorder(503, { error: "email_not_configured" }).api.sendExport(),
+    ).rejects.toMatchObject({ statusCode: 503, code: "email_not_configured" });
+    const ok = recorder(200, { rows: 3, to: "r***@gmail.com" });
+    expect(await ok.api.sendExport()).toEqual({ rows: 3, to: "r***@gmail.com" });
+    expect(ok.seen).toMatchObject({ method: "POST", url: "http://api/v1/export" });
+  });
+
+  it("deleteAll sends the confirm phrase; restoreAll the batch; count reads the number", async () => {
+    const del = recorder(200, { batchId: TXID, count: 4 });
+    expect(await del.api.deleteAll()).toEqual({ batchId: TXID, count: 4 });
+    expect(del.seen.url).toBe("http://api/v1/delete-all");
+    expect(JSON.parse(del.seen.body as string)).toEqual({ confirm: "DELETE ALL" });
+    const res = recorder(200, { count: 4 });
+    expect(await res.api.restoreAll(TXID)).toEqual({ count: 4 });
+    expect(JSON.parse(res.seen.body as string)).toEqual({ batchId: TXID });
+    expect(await recorder(200, { count: 9 }).api.countTransactions()).toBe(9);
+  });
+
   it("rejects a response that doesn't match the expected shape", async () => {
     const { api } = recorder(200, { transaction: { id: TXID } });
     await expect(api.getTransaction(TXID)).rejects.toThrow("unexpected response");

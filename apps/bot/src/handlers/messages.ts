@@ -11,6 +11,7 @@ import {
   unparseableReply,
 } from "../messages";
 import type { Pending } from "../pending";
+import { handleEmailInput } from "./export";
 import { type HandlerDeps, isNotModified } from "./shared";
 
 /**
@@ -26,6 +27,10 @@ export function registerMessageHandlers(bot: Bot, deps: HandlerDeps): void {
       return;
     }
     const pending = deps.pending.peek();
+    if (pending?.kind === "email") {
+      await handleEmailInput(ctx, text, deps);
+      return;
+    }
     if (pending) {
       await handlePendingInput(ctx, text, pending, deps);
       return;
@@ -67,7 +72,7 @@ async function handleQuickLog(ctx: Context, text: string, deps: HandlerDeps): Pr
 async function handlePendingInput(
   ctx: Context,
   text: string,
-  pending: Pending,
+  pending: Extract<Pending, { txId: string }>,
   deps: HandlerDeps,
 ): Promise<void> {
   const value = text.trim();

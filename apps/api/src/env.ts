@@ -27,10 +27,25 @@ export const apiEnvSchema = z
     // Field encryption (DECISIONS.md D-016/D-017). Lose these and encrypted notes are gone.
     DATA_ENCRYPTION_KEY: hexKey,
     BLIND_INDEX_KEY: hexKey,
+    // Gmail SMTP for /export (optional: without them, export says "email not set up").
+    SMTP_USER: z
+      .email()
+      .optional()
+      .or(z.literal("").transform(() => undefined)),
+    SMTP_APP_PASSWORD: z
+      .string()
+      .transform((s) => s.replace(/\s+/g, ""))
+      .refine((s) => s === "" || /^[a-z]{16}$/i.test(s), "must be the 16-letter Gmail app password")
+      .transform((s) => (s === "" ? undefined : s))
+      .optional(),
   })
   .refine((e) => e.DATA_ENCRYPTION_KEY.toLowerCase() !== e.BLIND_INDEX_KEY.toLowerCase(), {
     path: ["BLIND_INDEX_KEY"],
     message: "must differ from DATA_ENCRYPTION_KEY",
+  })
+  .refine((e) => (e.SMTP_USER === undefined) === (e.SMTP_APP_PASSWORD === undefined), {
+    path: ["SMTP_APP_PASSWORD"],
+    message: "set both SMTP_USER and SMTP_APP_PASSWORD, or neither",
   });
 
 export type ApiEnv = z.infer<typeof apiEnvSchema>;

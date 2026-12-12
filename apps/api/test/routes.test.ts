@@ -3,7 +3,14 @@ import { createLogger } from "@cashlit/shared";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
 import { LedgerError } from "../src/ledger/repo";
-import { fakeLedgerDeps, fakeRepo, NOW, sampleView, TX_ID } from "./helpers/fake-ledger";
+import {
+  fakeExportDeps,
+  fakeLedgerDeps,
+  fakeRepo,
+  NOW,
+  sampleView,
+  TX_ID,
+} from "./helpers/fake-ledger";
 
 const TOKEN = "t".repeat(64);
 const AUTH = { authorization: `Bearer ${TOKEN}` };
@@ -24,6 +31,7 @@ function setup(repo = fakeRepo()) {
     internalToken: TOKEN,
     statusRepo: { getStatus: async () => ({ schemaVersion: "2", dbTime: NOW }) },
     ledger: fakeLedgerDeps(repo),
+    exports: fakeExportDeps(),
   });
   return { app, repo, logs };
 }

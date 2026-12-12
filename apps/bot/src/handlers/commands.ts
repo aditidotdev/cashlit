@@ -15,6 +15,8 @@ export const COMMANDS = [
   { command: "today", description: "Today's totals by category" },
   { command: "week", description: "This week's totals (Mon–Sun)" },
   { command: "month", description: "This month's totals" },
+  { command: "export", description: "Email yourself a CSV of everything" },
+  { command: "delete_all", description: "Delete every entry (with undo)" },
   { command: "help", description: "How to log expenses" },
   { command: "cancel", description: "Stop an edit in progress" },
 ] as const;

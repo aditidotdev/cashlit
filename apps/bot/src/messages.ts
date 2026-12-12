@@ -121,6 +121,8 @@ export const HELP_REPLY = [
   "✏️ Edit changes category, amount, method, note, date or in/out",
   "🏷️ Pick category appears when I couldn't guess one",
   "",
+  "/export emails you a CSV of everything.",
+  "/delete_all deletes every entry (with undo).",
   "/cancel stops an edit in progress.",
 ].join("\n");
 
@@ -263,3 +265,43 @@ export function summaryText(s: Summary): string {
 }
 
 export const SUMMARY_API_DOWN = "I can't reach Cashlit right now ⚠️ Try again in a minute.";
+
+// ---------------------------------------------------------------------------
+// /export and /delete_all. The chat never shows the full email address.
+// ---------------------------------------------------------------------------
+
+export const ASK_EMAIL =
+  "Where should I send the export? Type your email address.\nI keep it encrypted and use it only for /export. /cancel to stop.";
+export const INVALID_EMAIL = "That doesn't look like an email address. Send it again, or /cancel.";
+
+export const exportConfirmText = (count: number, masked: string) =>
+  [
+    `📤 Email ${entries(count)} as a CSV file to ${masked}?`,
+    "The file has every detail (notes and payees). It stays in that inbox until you delete it.",
+  ].join("\n");
+
+export const emailSavedText = (masked: string) =>
+  `✅ Saved ${masked}. I deleted your message so the address isn't left in this chat.`;
+
+export const exportSentText = (rows: number, masked: string) =>
+  `📤 Sent ${entries(rows)} to ${masked}. Check your inbox (and spam).`;
+
+export const EXPORT_CANCELLED = "Export cancelled. Nothing was sent.";
+export const EXPORT_NOT_CONFIGURED =
+  "Email isn't set up on the server yet ⚠️ Add SMTP_USER and SMTP_APP_PASSWORD to .env and restart the API (see .env.example).";
+export const EXPORT_FAILED =
+  "Gmail didn't accept the email ⚠️ Nothing was sent. Check the app password in .env, then try /export again.";
+
+export const NOTHING_TO_DELETE = "There's nothing to delete.";
+export const deleteAllConfirmText = (count: number) =>
+  [
+    `⚠️ Delete all ${entries(count)}?`,
+    "They disappear from totals and exports. You can undo right after.",
+    "(A full wipe is only possible on the laptop: npm run db:purge.)",
+  ].join("\n");
+export const deletedAllText = (count: number) =>
+  `🗑️ Deleted ${entries(count)}. Tap Undo to bring them back.`;
+export const restoredAllText = (count: number) =>
+  count === 0 ? "Nothing to restore: already restored." : `↩️ Restored ${entries(count)}.`;
+export const DELETE_ALL_CANCELLED = "Cancelled. Nothing was deleted.";
+export const DELETE_ALL_EXPIRED = "That confirmation expired. Send /delete_all again.";

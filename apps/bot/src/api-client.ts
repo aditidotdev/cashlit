@@ -72,6 +72,12 @@ const summarySchema = z.object({
   count: z.number().int(),
 });
 export type Summary = z.infer<typeof summarySchema>;
+
+const exportEmailSchema = z.object({ email: z.string().nullable() });
+const savedEmailSchema = z.object({ email: z.string() });
+const exportSentSchema = z.object({ rows: z.number().int(), to: z.string() });
+const countSchema = z.object({ count: z.number().int() });
+const deletedAllSchema = z.object({ batchId: z.string(), count: z.number().int() });
 export type SummaryPeriod = Summary["period"];
 
 export type QuickLogResult =
@@ -102,6 +108,15 @@ export interface ApiClient {
   restoreTransaction(id: string): Promise<{ changed: boolean; transaction: Transaction }>;
   listCategories(kind?: "expense" | "income"): Promise<Category[]>;
   getSummary(period: SummaryPeriod): Promise<Summary>;
+  /** The export address, masked ("r***@gmail.com"), or null if none is saved. */
+  getExportEmail(): Promise<string | null>;
+  setExportEmail(email: string): Promise<{ kind: "saved"; masked: string } | { kind: "invalid" }>;
+  /** Emails the CSV. Throws ApiError with code no_export_email, email_not_configured or email_failed. */
+  sendExport(): Promise<{ rows: number; to: string }>;
+  /** Entries that count (not undone). */
+  countTransactions(): Promise<number>;
+  deleteAll(): Promise<{ batchId: string; count: number }>;
+  restoreAll(batchId: string): Promise<{ count: number }>;
 }
 
 /** Any failure talking to the API. `code` is the API's error code (e.g. "not_found", "deleted"). */
@@ -116,6 +131,8 @@ export class ApiError extends Error {
   }
 }
 
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
 /** The bot's only way to reach data: the API. It never talks to the database. */
 export function createApiClient(opts: {
   baseUrl: string;
@@ -128,7 +145,7 @@ export function createApiClient(opts: {
 
   /** Sends a request; returns status and parsed JSON. Never includes the body in errors. */
   async function send(
-    method: "GET" | "POST" | "PATCH" | "DELETE",
+    method: Method,
     path: string,
     body?: unknown,
   ): Promise<{ status: number; json: unknown }> {
@@ -161,7 +178,7 @@ export function createApiClient(opts: {
 
   /** Expects a 2xx matching `schema`; anything else becomes an ApiError with the API's code. */
   async function request<T>(
-    method: "GET" | "POST" | "PATCH" | "DELETE",
+    method: Method,
     path: string,
     schema: z.ZodType<T>,
     body?: unknown,
@@ -230,5 +247,29 @@ export function createApiClient(opts: {
         .categories,
 
     getSummary: (period) => request("GET", `/v1/summary?period=${period}`, summarySchema),
+
+    getExportEmail: async () =>
+      (await request("GET", "/v1/settings/export-email", exportEmailSchema)).email,
+
+    async setExportEmail(email) {
+      const { status, json } = await send("PUT", "/v1/settings/export-email", { email });
+      if (status === 200) {
+        const p = savedEmailSchema.safeParse(json);
+        if (p.success) return { kind: "saved", masked: p.data.email };
+      }
+      const err = errorBodySchema.safeParse(json);
+      if (status === 400 && err.success && err.data.error === "invalid") return { kind: "invalid" };
+      throw new ApiError(
+        `API returned ${status}`,
+        status,
+        err.success ? err.data.error : undefined,
+      );
+    },
+
+    sendExport: () => request("POST", "/v1/export", exportSentSchema, {}),
+    countTransactions: async () =>
+      (await request("GET", "/v1/transactions/count", countSchema)).count,
+    deleteAll: () => request("POST", "/v1/delete-all", deletedAllSchema, { confirm: "DELETE ALL" }),
+    restoreAll: (batchId) => request("POST", "/v1/restore-all", countSchema, { batchId }),
   };
 }

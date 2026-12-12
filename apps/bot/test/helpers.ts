@@ -11,6 +11,7 @@ export const STRANGER = 222222222;
 export const TOKEN = "123456789:AAFakeFakeFakeFakeFakeFakeFakeFake12";
 export const NOW = new Date("2026-12-13T08:30:00Z"); // Sun 13 Dec 2026, 14:00 IST
 export const TX = "0b6c5a3e-6f1d-4c1e-9a43-1f2d3c4b5a69";
+export const BATCH = "5d0e7c1a-2b3c-4d5e-8f90-a1b2c3d4e5f6";
 
 export const botInfo = {
   id: 999,
@@ -96,6 +97,15 @@ export function fakeApi(over: Partial<ApiClient> = {}) {
       credit: { totalPaise: 0, total: "₹0", count: 0, byCategory: [] },
       count: 0,
     })),
+    getExportEmail: vi.fn<ApiClient["getExportEmail"]>(async () => "r***@gmail.com"),
+    setExportEmail: vi.fn<ApiClient["setExportEmail"]>(async () => ({
+      kind: "saved",
+      masked: "p***@example.com",
+    })),
+    sendExport: vi.fn<ApiClient["sendExport"]>(async () => ({ rows: 3, to: "r***@gmail.com" })),
+    countTransactions: vi.fn<ApiClient["countTransactions"]>(async () => 3),
+    deleteAll: vi.fn<ApiClient["deleteAll"]>(async () => ({ batchId: BATCH, count: 3 })),
+    restoreAll: vi.fn<ApiClient["restoreAll"]>(async () => ({ count: 3 })),
     ...(spied as Record<string, never>),
   };
 }
@@ -186,7 +196,13 @@ export function sticker(): Update {
 }
 
 /** A button press on bot message `messageId`. */
-export function press(data: string, fromId = OWNER, messageId = 500): Update {
+export function press(
+  data: string,
+  fromId = OWNER,
+  messageId = 500,
+  /** When the message with the button was sent (seconds). */
+  date = 1_765_000_000,
+): Update {
   const id = nextId++;
   return {
     update_id: id,
@@ -197,7 +213,7 @@ export function press(data: string, fromId = OWNER, messageId = 500): Update {
       data,
       message: {
         message_id: messageId,
-        date: 1_765_000_000,
+        date,
         chat: { id: fromId, type: "private", first_name: "X" },
         from: { id: 999, is_bot: true, first_name: "Cashlit" },
         text: "old text",

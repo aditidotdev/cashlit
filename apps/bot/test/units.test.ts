@@ -16,6 +16,12 @@ describe("callback data", () => {
     { type: "pickChild", txId: TX, parentId: 1 },
     { type: "setCategory", txId: TX, categoryId: 32_767 },
     { type: "setMethod", txId: TX, method: "netbanking" },
+    { type: "exportSend" },
+    { type: "exportChange" },
+    { type: "exportCancel" },
+    { type: "deleteAllYes" },
+    { type: "deleteAllNo" },
+    { type: "deleteAllUndo", batchId: TX },
   ];
 
   it.each(actions.map((a) => [a.type, a] as const))("%s round-trips", (_t, action) => {
@@ -25,6 +31,11 @@ describe("callback data", () => {
   it("the longest payloads fit Telegram's 64-byte limit", () => {
     for (const a of actions) expect(Buffer.byteLength(encode(a))).toBeLessThanOrEqual(64);
     expect(encode({ type: "setCategory", txId: TX, categoryId: 32_767 })).toHaveLength(45); // "cs:" + uuid + ":" + 5 digits
+  });
+
+  it("exact wire format of the bulk buttons", () => {
+    expect(encode({ type: "exportSend" })).toBe("ex:send");
+    expect(encode({ type: "deleteAllUndo", batchId: TX })).toBe(`da:undo:${TX}`);
   });
 
   it("refuses to build an oversized payload", () => {
@@ -45,7 +56,11 @@ describe("callback data", () => {
     `cs:${TX}:123456`,
     `m:${TX}:CASH`,
     `m:${TX}:a b`,
-    `da:yes`,
+    "da:yes:1",
+    "da:undo:",
+    "da:undo:nope",
+    "ex:sendx",
+    "EX:send",
   ])("rejects %j", (data) => {
     expect(decode(data)).toBeNull();
   });

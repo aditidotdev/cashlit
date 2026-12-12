@@ -65,6 +65,11 @@ keys:
   - { key: account_number, sensitive: true }
   - { key: DATA_ENCRYPTION_KEY, sensitive: true }
   - { key: blindIndexKey, sensitive: true }
+  - { key: to, sensitive: true }
+  - { key: recipients, sensitive: true }
+  - { key: SMTP_APP_PASSWORD, sensitive: true }
+  - { key: smtpUser, sensitive: false }
+  - { key: total, sensitive: false }
   - { key: note_enc, sensitive: false }
   - { key: account_id, sensitive: false }
   - { key: amount_paise, sensitive: false }

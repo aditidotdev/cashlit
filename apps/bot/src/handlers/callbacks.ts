@@ -1,6 +1,6 @@
 import type { Bot, Context } from "grammy";
 import { ApiError, type Transaction, type TransactionPatch } from "../api-client";
-import { type Action, decode } from "../callback-data";
+import { decode, isBulk, type TxAction } from "../callback-data";
 import {
   categoryKeyboard,
   childCategoryKeyboard,
@@ -8,6 +8,7 @@ import {
   methodKeyboard,
 } from "../keyboards";
 import { editPrompt, invalidInputReply, TOAST, transactionText } from "../messages";
+import { handleBulkAction } from "./export";
 import { categoryKindFor, editInPlace, type HandlerDeps, showTransaction } from "./shared";
 
 /**
@@ -23,9 +24,16 @@ export function registerCallbacks(bot: Bot, deps: HandlerDeps): void {
     }
     let toast: string | undefined;
     try {
-      toast = await handle(ctx, action, deps);
+      toast = isBulk(action)
+        ? await handleBulkAction(ctx, action, deps)
+        : await handle(ctx, action, deps);
     } catch (err) {
-      toast = await toastForError(ctx, err, action, deps);
+      if (isBulk(action)) {
+        deps.logger.error({ event: "callback_error", action: action.type, err }, "button failed");
+        toast = TOAST.apiDown;
+      } else {
+        toast = await toastForError(ctx, err, action, deps);
+      }
     }
     await ctx.answerCallbackQuery(toast ? { text: toast } : undefined);
   });
@@ -34,7 +42,7 @@ export function registerCallbacks(bot: Bot, deps: HandlerDeps): void {
 async function toastForError(
   ctx: Context,
   err: unknown,
-  action: Action,
+  action: TxAction,
   deps: HandlerDeps,
 ): Promise<string> {
   if (err instanceof ApiError && err.code === "not_found") return TOAST.gone;
@@ -54,7 +62,7 @@ async function toastForError(
 /** Runs one action; returns the toast to show, if any. */
 async function handle(
   ctx: Context,
-  action: Action,
+  action: TxAction,
   deps: HandlerDeps,
 ): Promise<string | undefined> {
   const { api } = deps;

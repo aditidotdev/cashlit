@@ -183,3 +183,26 @@ Input is validated with zod in the routes (limits from `config/ledger.yaml`; unk
 - **Plain text:** nothing the user types can be misread as formatting or break a message.
 
 **Trade-off:** The payment-method buttons are listed in the bot (`messages.ts`) while the allowed methods live in `config/ledger.yaml`. The API rejects anything not in config, so a mismatch shows up as a clear error, not bad data.
+
+## D-024 · /delete_all hides with undo; the only real delete is a laptop script (Stage 1)
+
+**Decision:** `/delete_all` soft-deletes every active entry under one `deleted_batch` id and offers Undo, which restores only that batch (entries undone earlier stay undone). Safeguards:
+
+- The bot shows the count first; the confirmation button stops working 5 minutes after it was shown.
+- The API refuses `POST /v1/delete-all` without the body `{confirm: "DELETE ALL"}`.
+
+A permanent wipe is `npm run db:purge`, a laptop-only script: it shows row counts, needs a real terminal, and asks you to type the database name. It TRUNCATEs transactions, payees, audit_log and user_settings and keeps categories and accounts.
+
+**Why:** "Never hard-delete financial records" protects against mistakes, so the chat command must be reversible. But the owner also needs a way to truly erase test data or start over, and that should take deliberate effort on the machine itself, not a tap on a phone that might be unlocked in someone else's hand. TRUNCATE works because the guard triggers block DELETE only (D-018).
+
+**Trade-off:** After `/delete_all` the rows still exist in the database (hidden). Use `db:purge` when they must really go.
+
+## D-025 · /export emails a plain CSV through the owner's own Gmail (Stage 1)
+
+**Decision:** `/export` asks once for an address, stores it encrypted (`user_settings`, AES-GCM like notes), and shows it masked (`r***@gmail.com`) from then on. The user's message with the address is deleted from the chat. Pressing Send builds the CSV in memory and sends it with nodemailer to `smtp.gmail.com:465` (TLS), logging in with a Gmail app password from `.env` (`SMTP_USER`, `SMTP_APP_PASSWORD`). Without them, `/export` explains how to set it up.
+
+The CSV: one row per active entry, IST times, rupees with two decimals, parent category, payee and note; RFC 4180 quoting; a UTF-8 BOM for Excel; cells starting with `= + - @` get a leading `'` so spreadsheets don't run them as formulas. The email subject and body carry no amounts. The attachment is **not** password-protected (owner's choice). `npm run export:local` writes the same file to `data/exports/` (0600) without email.
+
+**Why:** Telegram keeps every bot message on its servers, so the file must not go through the chat. Gmail SMTP from the owner's own account adds no new service and works without a public address (outbound only). A zip password would need a second secret to manage and standard zip encryption is weak anyway, so it added effort without much protection.
+
+**Trade-off:** The export sits in Gmail in plain text until deleted (accepted risk 4 in the threat model). The app password can send mail as the owner, so it lives only in `.env` and should be revoked if the laptop is lost.

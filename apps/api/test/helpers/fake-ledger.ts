@@ -2,7 +2,9 @@ import { vi } from "vitest";
 import { loadAppConfig } from "../../src/config";
 import { createQuickLogParser } from "../../src/ledger/quicklog";
 import type { CategoryRef, LedgerRepo, Summary, TransactionView } from "../../src/ledger/repo";
+import type { Mailer } from "../../src/mailer";
 import type { LedgerRouteDeps } from "../../src/routes/ledger";
+import type { SettingsRepo } from "../../src/settings";
 
 export const config = loadAppConfig();
 export const NOW = new Date("2026-12-13T08:30:00Z"); // Sunday 13 Dec 2026, 14:00 IST
@@ -64,9 +66,24 @@ export function fakeRepo() {
       }),
     ),
     listCategories: vi.fn<LedgerRepo["listCategories"]>(async () => CATEGORIES),
+    exportRows: vi.fn<LedgerRepo["exportRows"]>(async () => [sampleView()]),
+    countActive: vi.fn<LedgerRepo["countActive"]>(async () => 1),
   } satisfies LedgerRepo;
 }
 
 export function fakeLedgerDeps(repo: LedgerRepo = fakeRepo()): LedgerRouteDeps {
   return { repo, config, parseQuickLog: createQuickLogParser(config), now: () => NOW };
+}
+
+/** Settings store in memory, mailer that records what it would send. */
+export function fakeExportDeps(email: string | null = "rohit.k@gmail.com") {
+  let stored = email;
+  const settings = {
+    getExportEmail: vi.fn<SettingsRepo["getExportEmail"]>(async () => stored),
+    setExportEmail: vi.fn<SettingsRepo["setExportEmail"]>(async (value) => {
+      stored = value;
+    }),
+  } satisfies SettingsRepo;
+  const mailer = { sendExport: vi.fn<Mailer["sendExport"]>(async () => {}) } satisfies Mailer;
+  return { settings, mailer };
 }

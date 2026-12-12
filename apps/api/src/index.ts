@@ -7,6 +7,8 @@ import { loadApiEnv } from "./env";
 import { createQuickLogParser } from "./ledger/quicklog";
 import { createLedgerRepo } from "./ledger/repo";
 import { syncReferenceData } from "./ledger/sync";
+import { createGmailMailer } from "./mailer";
+import { createSettingsRepo } from "./settings";
 import { createStatusRepo } from "./status";
 
 const env = loadApiEnv();
@@ -24,19 +26,21 @@ try {
   process.exit(1);
 }
 
+const cipher = createCipher({ dataKey: env.DATA_ENCRYPTION_KEY, indexKey: env.BLIND_INDEX_KEY });
+const mailer = createGmailMailer(env.SMTP_USER, env.SMTP_APP_PASSWORD);
+if (!mailer)
+  logger.warn({ event: "smtp_not_configured" }, "/export is off until SMTP is set in .env");
+
 const app = buildApp({
   logger,
   internalToken: env.API_INTERNAL_TOKEN,
   statusRepo: createStatusRepo(db),
   ledger: {
-    repo: createLedgerRepo(
-      db,
-      createCipher({ dataKey: env.DATA_ENCRYPTION_KEY, indexKey: env.BLIND_INDEX_KEY }),
-      config,
-    ),
+    repo: createLedgerRepo(db, cipher, config),
     config,
     parseQuickLog: createQuickLogParser(config),
   },
+  exports: { settings: createSettingsRepo(db, cipher), mailer },
 });
 
 async function shutdown(signal: string) {

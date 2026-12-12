@@ -4,16 +4,20 @@
  * memory, so a restart just forgets it: the next message is then a normal quick log.
  */
 
-export type PendingKind = "amount" | "note" | "date";
+export type EditKind = "amount" | "note" | "date";
 
-export interface Pending {
-  kind: PendingKind;
-  txId: string;
-  /** The confirmation message to refresh once the value is saved. */
-  chatId: number;
-  messageId: number;
-  expiresAt: number;
-}
+export type PendingData =
+  | {
+      kind: EditKind;
+      txId: string;
+      /** The confirmation message to refresh once the value is saved. */
+      chatId: number;
+      messageId: number;
+    }
+  /** The address /export should send to. */
+  | { kind: "email" };
+
+export type Pending = PendingData & { expiresAt: number };
 
 export const PENDING_TTL_MS = 5 * 60 * 1000;
 
@@ -22,7 +26,7 @@ export class PendingInput {
 
   constructor(private readonly clock: () => number = Date.now) {}
 
-  set(p: Omit<Pending, "expiresAt">): void {
+  set(p: PendingData): void {
     this.slot = { ...p, expiresAt: this.clock() + PENDING_TTL_MS };
   }
 

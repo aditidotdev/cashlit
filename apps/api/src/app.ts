@@ -1,6 +1,7 @@
 import type { Logger } from "@cashlit/shared";
 import Fastify from "fastify";
 import { isValidBearer } from "./auth";
+import { type ExportRouteDeps, registerExportRoutes } from "./routes/export";
 import { registerErrorHandler } from "./routes/http";
 import { type LedgerRouteDeps, registerLedgerRoutes } from "./routes/ledger";
 import type { StatusRepo } from "./status";
@@ -10,6 +11,7 @@ export interface AppDeps {
   internalToken: string;
   statusRepo: StatusRepo;
   ledger: LedgerRouteDeps;
+  exports: Omit<ExportRouteDeps, "repo" | "now">;
 }
 
 /** Routes that don't need the bearer token. Everything else does. */
@@ -51,6 +53,7 @@ export function buildApp(deps: AppDeps) {
   });
 
   registerLedgerRoutes(app, deps.ledger);
+  registerExportRoutes(app, { ...deps.exports, repo: deps.ledger.repo, now: deps.ledger.now });
 
   return app;
 }

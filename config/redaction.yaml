@@ -43,6 +43,12 @@ sensitive_keys:
     - account_no
     - acct_no
     - card_number
+    # Mail recipients (nodemailer errors and envelopes).
+    - to
+    - cc
+    - bcc
+    - recipient
+    - recipients
   # The key only has to contain one of these.
   contains:
     - token

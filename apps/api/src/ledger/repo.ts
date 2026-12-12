@@ -135,6 +135,10 @@ export interface LedgerRepo {
   summary(bounds: PeriodBounds): Promise<Summary>;
   /** Active (not archived) categories, parents first, in config order. */
   listCategories(): Promise<CategoryRef[]>;
+  /** Every entry that counts (not undone), oldest first, decrypted: for export. */
+  exportRows(): Promise<TransactionView[]>;
+  /** How many entries count (not undone). */
+  countActive(): Promise<number>;
 }
 
 // ---------------------------------------------------------------------------
@@ -551,6 +555,21 @@ export function createLedgerRepo(db: Db, cipher: FieldCipher, config: AppConfig)
         }
         return { count: rows.length };
       });
+    },
+
+    async exportRows() {
+      const rows = await viewQuery(db)
+        .where(isNull(transactions.deletedAt))
+        .orderBy(transactions.occurredAt, transactions.id);
+      return rows.map(toView);
+    },
+
+    async countActive() {
+      const [row] = await db
+        .select({ n: sql<string>`count(*)` })
+        .from(transactions)
+        .where(isNull(transactions.deletedAt));
+      return Number(row?.n ?? 0);
     },
 
     async listCategories() {
