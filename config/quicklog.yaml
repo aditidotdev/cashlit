@@ -1,0 +1,72 @@
+# Rules for the rule-based quick-log parser ("250 chai", "120 auto cash",
+# "got 5000 from papa"). Loaded and validated by apps/api/src/config/quicklog.ts.
+#
+# All words are lower-case single words; the parser lower-cases input before matching.
+# A word may appear in only one of: payment_methods, date_words, category_keywords
+# (credit_words may overlap with category_keywords, e.g. "salary").
+
+# Any of these words makes the entry a credit (money in). A leading "+" does too.
+credit_words: [got, received, receive, recd, credited, salary, refund, cashback]
+
+# Words after which the next words name the payee.
+payee_markers:
+  credit: [from] # "got 5000 from papa"
+  debit: [to] # "500 to rohit"
+
+# Payment-method words → payment method (must be one of ledger.yaml payment_methods).
+payment_methods:
+  cash: [cash]
+  upi: [upi, gpay, phonepe, paytm, bhim]
+  card: [card, debitcard, creditcard]
+  netbanking: [netbanking, neft, imps, rtgs]
+# Used when the text names no payment method.
+default_payment_method: upi
+
+# Date words → days before today (in the display timezone).
+date_words:
+  today: 0
+  yesterday: 1
+  kal: 1
+
+# Category slug → words that pick it. First matching word in the text wins.
+category_keywords:
+  chai_snacks: [chai, tea, coffee, snacks, snack, samosa, biscuits, juice]
+  eating_out: [lunch, dinner, breakfast, swiggy, zomato, restaurant, pizza, burger, dosa, thali]
+  groceries:
+    [
+      groceries,
+      grocery,
+      blinkit,
+      zepto,
+      bigbasket,
+      instamart,
+      vegetables,
+      sabzi,
+      fruits,
+      milk,
+      doodh,
+    ]
+  auto_cab: [auto, cab, uber, ola, rapido, taxi]
+  metro_bus: [metro, bus, train, irctc]
+  fuel: [petrol, diesel, fuel]
+  rent: [rent]
+  maintenance: [repair, repairs, plumber, electrician]
+  electricity: [electricity, bijli]
+  mobile_internet: [recharge, wifi, broadband, internet, jio, airtel]
+  subscriptions: [netflix, spotify, prime, hotstar, youtube]
+  clothes: [clothes, shirt, jeans, shoes, kurta]
+  electronics: [charger, earphones, headphones, laptop]
+  household: [detergent, soap, shampoo, toiletries]
+  medicines: [medicine, medicines, pharmacy, chemist, tablets]
+  doctor: [doctor, clinic, hospital, test, checkup]
+  fitness: [gym, yoga]
+  personal_care: [haircut, salon, parlour]
+  movies_events: [movie, movies, cinema, concert, tickets]
+  outings: [outing, party]
+  travel: [flight, hotel, trip]
+  courses: [course, fees, tuition]
+  books: [book, books, stationery]
+  gifts_given: [gift]
+  salary: [salary]
+  refund: [refund, cashback]
+  interest: [interest]

@@ -1,6 +1,9 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { formatIST, hashForLog, parseEnv } from "../src";
+import { formatIST, hashForLog, loadYamlConfig, parseEnv } from "../src";
 
 describe("formatIST", () => {
   it("converts UTC to IST (+05:30)", () => {
@@ -44,5 +47,30 @@ describe("parseEnv", () => {
       expect(msg).toContain("PORT");
       expect(msg).not.toContain("leaky");
     }
+  });
+});
+
+describe("loadYamlConfig", () => {
+  const schema = z.strictObject({ name: z.string(), count: z.number().int() });
+  const dir = mkdtempSync(join(tmpdir(), "cashlit-config-"));
+
+  it("parses and validates a YAML file", () => {
+    const file = join(dir, "ok.yaml");
+    writeFileSync(file, "name: chai\ncount: 2\n");
+    expect(loadYamlConfig(file, schema)).toEqual({ name: "chai", count: 2 });
+  });
+
+  it("names the file and every bad field", () => {
+    const file = join(dir, "bad.yaml");
+    writeFileSync(file, "name: 5\ncount: 1.5\n");
+    expect(() => loadYamlConfig(file, schema)).toThrow(
+      /Invalid config bad\.yaml[\s\S]*name[\s\S]*count/,
+    );
+  });
+
+  it("reports a missing file clearly", () => {
+    expect(() => loadYamlConfig(join(dir, "missing.yaml"), schema)).toThrow(
+      /Cannot read config missing\.yaml/,
+    );
   });
 });

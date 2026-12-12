@@ -1,0 +1,35 @@
+# Ledger rules: limits, payment methods, accounts and time settings.
+# Loaded and validated by apps/api/src/config/ledger.ts.
+#
+# Money is always integer paise (₹1 = 100 paise).
+
+display_timezone: Asia/Kolkata
+# First day of the week for /week totals: monday | sunday
+week_starts_on: monday
+
+limits:
+  min_amount_paise: 1
+  max_amount_paise: 100000000 # ₹10,00,000 per transaction
+  max_quicklog_chars: 200 # whole quick-log message
+  max_note_chars: 200
+  max_payee_chars: 60
+  max_list_page: 100
+  # occurred_at may be at most this many days in the future (clock skew, typos)
+  max_future_days: 1
+
+# Payment method is its own field, never a category.
+payment_methods: [upi, card, cash, netbanking, other]
+
+# Labels only: no account numbers (DECISIONS.md D-009).
+accounts:
+  - slug: sbi_savings
+    label: SBI savings
+    type: bank
+  - slug: cash
+    label: Cash wallet
+    type: cash
+
+# Which account a transaction lands in, by payment method.
+default_account: sbi_savings
+method_accounts:
+  cash: cash

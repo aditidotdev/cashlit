@@ -1,0 +1,111 @@
+# Category tree (two levels). Loaded and validated by apps/api/src/config/categories.ts
+# and synced into the `categories` table at API start-up.
+#
+# - `slug` is the stable key: never rename a slug that is in use; change `name` instead.
+# - Removing a slug archives the category; it is never deleted.
+# - `kind` (top level only) says which direction the category fits: expense or income.
+#   Children inherit it.
+
+categories:
+  - slug: food
+    name: Food
+    emoji: "🍽️"
+    kind: expense
+    children:
+      - { slug: groceries, name: Groceries, emoji: "🛒" }
+      - { slug: eating_out, name: Eating out & delivery, emoji: "🍕" }
+      - { slug: chai_snacks, name: Chai & snacks, emoji: "🍵" }
+
+  - slug: transport
+    name: Transport
+    emoji: "🚕"
+    kind: expense
+    children:
+      - { slug: auto_cab, name: Auto & cab, emoji: "🛺" }
+      - { slug: metro_bus, name: "Metro, bus & train", emoji: "🚇" }
+      - { slug: fuel, name: Fuel, emoji: "⛽" }
+
+  - slug: housing
+    name: Housing
+    emoji: "🏠"
+    kind: expense
+    children:
+      - { slug: rent, name: Rent, emoji: "🔑" }
+      - { slug: maintenance, name: Maintenance & repairs, emoji: "🔧" }
+
+  - slug: bills
+    name: Bills
+    emoji: "🧾"
+    kind: expense
+    children:
+      - { slug: electricity, name: Electricity, emoji: "💡" }
+      - { slug: mobile_internet, name: Mobile & internet, emoji: "📶" }
+      - { slug: subscriptions, name: Subscriptions, emoji: "🔁" }
+
+  - slug: shopping
+    name: Shopping
+    emoji: "🛍️"
+    kind: expense
+    children:
+      - { slug: clothes, name: Clothes, emoji: "👕" }
+      - { slug: electronics, name: Electronics, emoji: "📱" }
+      - { slug: household, name: Household items, emoji: "🧺" }
+
+  - slug: health
+    name: Health
+    emoji: "🩺"
+    kind: expense
+    children:
+      - { slug: medicines, name: Medicines, emoji: "💊" }
+      - { slug: doctor, name: Doctor & tests, emoji: "🏥" }
+      - { slug: fitness, name: Fitness, emoji: "🏋️" }
+
+  - slug: personal_care
+    name: Personal care
+    emoji: "💇"
+    kind: expense
+
+  - slug: entertainment
+    name: Entertainment
+    emoji: "🎬"
+    kind: expense
+    children:
+      - { slug: movies_events, name: Movies & events, emoji: "🎟️" }
+      - { slug: outings, name: Outings, emoji: "🎉" }
+
+  - slug: travel
+    name: Travel
+    emoji: "✈️"
+    kind: expense
+
+  - slug: education
+    name: Education
+    emoji: "📚"
+    kind: expense
+    children:
+      - { slug: courses, name: Courses, emoji: "🎓" }
+      - { slug: books, name: Books, emoji: "📖" }
+
+  - slug: family
+    name: Family & gifts
+    emoji: "👨‍👩‍👧"
+    kind: expense
+    children:
+      - { slug: family_support, name: Family support, emoji: "🤝" }
+      - { slug: gifts_given, name: Gifts given, emoji: "🎁" }
+
+  - slug: other_expense
+    name: Other
+    emoji: "📦"
+    kind: expense
+
+  - slug: income
+    name: Income
+    emoji: "💰"
+    kind: income
+    children:
+      - { slug: salary, name: Salary, emoji: "💼" }
+      - { slug: gift_received, name: Gift received, emoji: "🎁" }
+      - { slug: refund, name: Refund & cashback, emoji: "↩️" }
+      - { slug: interest, name: Interest, emoji: "🏦" }
+      - { slug: other_income, name: Other income, emoji: "➕" }

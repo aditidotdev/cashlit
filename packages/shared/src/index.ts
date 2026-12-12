@@ -1,3 +1,4 @@
+export { loadYamlConfig, parseConfig } from "./config";
 export { loadDotEnv, parseEnv } from "./env";
 export { hashForLog } from "./hash";
 export { createLogger, type Logger } from "./logger";

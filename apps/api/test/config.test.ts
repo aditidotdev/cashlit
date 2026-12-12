@@ -1,0 +1,188 @@
+import { readFileSync } from "node:fs";
+import { configPath, parseConfig } from "@cashlit/shared";
+import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import {
+  type AppConfig,
+  accountForMethod,
+  crossValidate,
+  flattenCategories,
+  loadAppConfig,
+} from "../src/config";
+import { categoriesSchema } from "../src/config/categories";
+import { ledgerSchema } from "../src/config/ledger";
+import { quicklogSchema } from "../src/config/quicklog";
+
+/** A fresh, mutable copy of a real config file's raw YAML. */
+// biome-ignore lint/suspicious/noExplicitAny: test fixtures are mutated freely
+const raw = (file: string): any => parse(readFileSync(configPath(file), "utf8"));
+
+const parseLedger = (r: unknown) => parseConfig(r, ledgerSchema, "ledger.yaml");
+const parseCategories = (r: unknown) => parseConfig(r, categoriesSchema, "categories.yaml");
+const parseQuicklog = (r: unknown) => parseConfig(r, quicklogSchema, "quicklog.yaml");
+
+function realConfig(): AppConfig {
+  return {
+    ledger: parseLedger(raw("ledger.yaml")),
+    categories: parseCategories(raw("categories.yaml")),
+    quicklog: parseQuicklog(raw("quicklog.yaml")),
+  };
+}
+
+describe("real config files", () => {
+  it("load and agree with each other", () => {
+    const cfg = loadAppConfig();
+    expect(cfg.ledger.display_timezone).toBe("Asia/Kolkata");
+    expect(cfg.ledger.payment_methods).toContain("cash");
+    expect(cfg.quicklog.default_payment_method).toBe("upi");
+  });
+
+  it("keep money limits as integer paise within safe range", () => {
+    const { limits } = loadAppConfig().ledger;
+    expect(limits.max_amount_paise).toBe(100_000_000); // ₹10,00,000
+    expect(Number.isSafeInteger(limits.max_amount_paise)).toBe(true);
+  });
+
+  it("route cash to the cash account and everything else to the bank", () => {
+    const { ledger } = loadAppConfig();
+    expect(accountForMethod(ledger, "cash")).toBe("cash");
+    expect(accountForMethod(ledger, "upi")).toBe("sbi_savings");
+    expect(accountForMethod(ledger, "card")).toBe("sbi_savings");
+  });
+});
+
+describe("flattenCategories", () => {
+  it("lists parents first, children inherit kind and point at their parent", () => {
+    const flat = flattenCategories(loadAppConfig().categories);
+    const firstChild = flat.findIndex((c) => c.parentSlug !== null);
+    expect(flat.slice(0, firstChild).every((c) => c.parentSlug === null)).toBe(true);
+    expect(flat.slice(firstChild).every((c) => c.parentSlug !== null)).toBe(true);
+    expect(flat.find((c) => c.slug === "chai_snacks")).toMatchObject({
+      parentSlug: "food",
+      kind: "expense",
+    });
+    expect(flat.find((c) => c.slug === "salary")).toMatchObject({
+      parentSlug: "income",
+      kind: "income",
+    });
+    expect(new Set(flat.map((c) => c.slug)).size).toBe(flat.length);
+  });
+});
+
+describe("ledger.yaml validation", () => {
+  it("rejects an invalid time zone", () => {
+    const r = raw("ledger.yaml");
+    r.display_timezone = "Asia/Bombayy";
+    expect(() => parseLedger(r)).toThrow(/display_timezone: not a valid IANA time zone/);
+  });
+
+  it("rejects a non-integer amount limit", () => {
+    const r = raw("ledger.yaml");
+    r.limits.max_amount_paise = 100.5;
+    expect(() => parseLedger(r)).toThrow(/limits.max_amount_paise/);
+  });
+
+  it("rejects min amount above max amount", () => {
+    const r = raw("ledger.yaml");
+    r.limits.min_amount_paise = r.limits.max_amount_paise + 1;
+    expect(() => parseLedger(r)).toThrow(/must not exceed max_amount_paise/);
+  });
+
+  it("rejects an unknown default account", () => {
+    const r = raw("ledger.yaml");
+    r.default_account = "hdfc";
+    expect(() => parseLedger(r)).toThrow(/unknown account "hdfc"/);
+  });
+
+  it("rejects method_accounts pointing at unknown methods or accounts", () => {
+    const r = raw("ledger.yaml");
+    r.method_accounts = { crypto: "cash", card: "nowhere" };
+    expect(() => parseLedger(r)).toThrow(/unknown payment method "crypto"/);
+    expect(() => parseLedger(r)).toThrow(/unknown account "nowhere"/);
+  });
+
+  it("rejects typos in key names (strict)", () => {
+    const r = raw("ledger.yaml");
+    r.week_start_on = "monday";
+    expect(() => parseLedger(r)).toThrow(/Invalid config ledger.yaml/);
+  });
+});
+
+describe("categories.yaml validation", () => {
+  it("rejects duplicate slugs across levels", () => {
+    const r = raw("categories.yaml");
+    r.categories[0].children.push({ slug: "salary", name: "Oops", emoji: "x" });
+    expect(() => parseCategories(r)).toThrow(/duplicate slug "salary"/);
+  });
+
+  it("rejects badly formed slugs", () => {
+    const r = raw("categories.yaml");
+    r.categories[0].slug = "Eating Out";
+    expect(() => parseCategories(r)).toThrow(/lower_snake_case/);
+  });
+
+  it("rejects a third level of nesting", () => {
+    const r = raw("categories.yaml");
+    r.categories[0].children[0].children = [{ slug: "deep", name: "Deep", emoji: "x" }];
+    expect(() => parseCategories(r)).toThrow(/Invalid config categories.yaml/);
+  });
+
+  it("needs both an expense and an income category", () => {
+    const r = raw("categories.yaml");
+    r.categories = r.categories.filter((c: { kind: string }) => c.kind === "expense");
+    expect(() => parseCategories(r)).toThrow(/needs at least one income category/);
+  });
+});
+
+describe("quicklog.yaml validation", () => {
+  it("rejects upper-case or multi-word entries", () => {
+    const r = raw("quicklog.yaml");
+    r.category_keywords.chai_snacks.push("Masala Chai");
+    expect(() => parseQuicklog(r)).toThrow(/must be one lower-case word/);
+  });
+
+  it("rejects a keyword listed under two categories", () => {
+    const r = raw("quicklog.yaml");
+    r.category_keywords.groceries.push("chai");
+    expect(() => parseQuicklog(r)).toThrow(/word "chai" appears more than once/);
+  });
+
+  it("rejects a word that is both a payment method and a category keyword", () => {
+    const r = raw("quicklog.yaml");
+    r.category_keywords.chai_snacks.push("cash");
+    expect(() => parseQuicklog(r)).toThrow(/word "cash" is also in payment_methods/);
+  });
+
+  it("rejects a credit word that is also a payee marker", () => {
+    const r = raw("quicklog.yaml");
+    r.credit_words.push("from");
+    expect(() => parseQuicklog(r)).toThrow(/word "from" is also used elsewhere/);
+  });
+
+  it("allows a credit word to double as a category keyword", () => {
+    expect(() => parseQuicklog(raw("quicklog.yaml"))).not.toThrow();
+    expect(raw("quicklog.yaml").credit_words).toContain("salary");
+  });
+});
+
+describe("crossValidate", () => {
+  it("rejects a keyword pointing at an unknown category", () => {
+    const cfg = realConfig();
+    cfg.quicklog.category_keywords.biryani_fund = ["biryani"];
+    expect(() => crossValidate(cfg)).toThrow(/unknown category "biryani_fund"/);
+  });
+
+  it("rejects quick-log payment methods the ledger doesn't know", () => {
+    const cfg = realConfig();
+    cfg.quicklog.payment_methods.wallet = ["paytmwallet"];
+    cfg.quicklog.default_payment_method = "wallet";
+    expect(() => crossValidate(cfg)).toThrow(/payment_methods: "wallet" is not in ledger.yaml/);
+    expect(() => crossValidate(cfg)).toThrow(/default_payment_method: "wallet"/);
+  });
+
+  it("rejects a note limit longer than the whole quick-log message", () => {
+    const cfg = realConfig();
+    cfg.ledger.limits.max_note_chars = cfg.ledger.limits.max_quicklog_chars + 1;
+    expect(() => crossValidate(cfg)).toThrow(/max_note_chars must not exceed/);
+  });
+});
