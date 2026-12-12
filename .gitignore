@@ -1,0 +1,29 @@
+.env
+CLAUDE.md
+Paisa Buddy Personal Finance Agent — Project Plan.md
+Paisa Buddy Stage-wise Build Plan.md
+
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Logs and local data (never commit real financial data)
+*.log
+data/
+fixtures-private/
+
+# Secrets: any env file except the example
+.env.*
+!.env.example
+
+# Editor/OS
+.DS_Store

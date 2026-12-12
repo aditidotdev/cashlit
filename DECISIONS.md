@@ -1,0 +1,54 @@
+# Design decisions
+
+One entry per non-obvious choice: what we decided, why, and what we gave up. Newest at the bottom.
+
+---
+
+## D-001 · Telegram bot with long polling, not webhooks (Stage 0)
+**Decision:** The bot pulls updates from Telegram (long polling).
+**Why:** Webhooks need a public HTTPS URL, which breaks the "no inbound public ports" rule. With polling, the only connection is outbound to Telegram.
+**Trade-off:** Slightly higher latency and one always-open connection. Irrelevant for one user.
+
+## D-002 · Backend API separate from the bot (Stage 0)
+**Decision:** The bot never touches the database; it calls the API over HTTP with a shared bearer token.
+**Why:** The future dashboard (Telegram Mini App) and any other interface reuse the same API and business logic. The token is defence in depth even on localhost, and will be required anyway once the dashboard reaches the API over Tailscale.
+**Trade-off:** One more process and a network hop.
+
+## D-003 · Monorepo with npm workspaces; repo root is `money_tracker/` (Stage 0)
+**Decision:** `apps/bot`, `apps/api`, `packages/shared` as npm workspaces; Python in `services/parser` as a separate `uv` project. The repo lives in the existing `money_tracker/` folder.
+**Why:** npm workspaces are built into Node, so no extra tool. Keeping the repo in the existing folder means `CLAUDE.md` always applies.
+**Trade-off:** No task caching like Turborepo/Nx; not needed at this size.
+
+## D-004 · TypeScript run directly with `tsx`, no build step (Stage 0)
+**Decision:** Workspace packages export their `.ts` sources; `tsx` runs them; `tsc --noEmit` only type-checks.
+**Why:** Simplest possible setup for a single-machine personal app; no dist folders to keep in sync.
+**Trade-off:** Slightly slower start-up. Revisit if the mini PC is slow.
+
+## D-005 · Fastify + Drizzle ORM + Postgres (Stage 0)
+**Decision:** Fastify for the API, Drizzle for typed queries, migrations committed as plain SQL and applied by a small migration script.
+**Why:** Fastify is fast and has a built-in logger hook for pino. Drizzle stays close to SQL (important for money queries) and the generated SQL is reviewable in Git.
+**Trade-off:** Less "magic" than Prisma; more SQL to write by hand. That is intended.
+
+## D-006 · Postgres and Redis bound to 127.0.0.1 only (Stage 0)
+**Decision:** Docker Compose publishes ports as `127.0.0.1:PORT:PORT`.
+**Why:** Docker writes its own iptables rules and **bypasses ufw**, so a plain `5432:5432` would expose Postgres on every interface even with the firewall on. Binding to localhost is the real control.
+**Trade-off:** Other machines can't reach the database directly; nothing should.
+
+## D-007 · One set of redaction rules in config, shared by TypeScript and Python (Stage 0)
+**Decision:** `config/redaction.yaml` lists sensitive key names and value patterns (UPI IDs, account numbers, phone numbers, emails, PAN, Aadhaar-like numbers, bot tokens). Both the TS logger (pino) and Python logging load it. A shared case file, `config/redaction.cases.yaml`, is run by both test suites.
+**Why:** "Logs never contain raw SMS text, account numbers, UPI IDs or names" must hold in both languages. One rule file plus shared tests prevents the two implementations drifting apart.
+**Trade-off:** Regex redaction can over-redact (e.g. long order IDs). Over-redacting logs is the safe failure.
+
+## D-008 · Bot answers one Telegram user ID, silently (Stage 0)
+**Decision:** The first middleware drops every update not from `ALLOWED_TELEGRAM_USER_ID` in a private chat. No reply is sent; the log records only a truncated SHA-256 of the sender ID.
+**Why:** It is the first security control. Replying ("not authorised") would confirm the bot is alive; logging the raw ID or name would put a stranger's personal data in logs.
+**Trade-off:** A legitimate second user (none planned) would need a config change.
+
+## D-009 · Disk encryption deferred to the mini PC (Stage 0)
+**Decision:** The laptop's Linux partitions are not encrypted (ext4, dual boot with Windows). Re-installing with LUKS is postponed; full-disk encryption is required on the always-on mini PC.
+**Why:** In-place encryption isn't practical, and a reinstall costs about half a day before any code exists.
+**Accepted risk:** If the laptop is lost or stolen, anything in Postgres or `.env` is readable. **Mitigation:** no real bank SMS, statements or account numbers on the laptop until the mini PC exists; sensitive fields will be encrypted in code from Stage 1. Still open: whether manual Stage 1 entries (amount, category, short note) are acceptable here.
+
+## D-010 · Node 24 LTS (Stage 0)
+**Decision:** Pin Node 24 in `.nvmrc`; code stays compatible with Node ≥ 20.12 until the switch.
+**Why:** Node 20 reached end-of-life in April 2026 and gets no more security fixes.
