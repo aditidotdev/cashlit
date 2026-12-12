@@ -1,8 +1,11 @@
 import { createLogger } from "@cashlit/shared";
 import { buildApp } from "./app";
 import { loadAppConfig } from "./config";
+import { createCipher } from "./crypto";
 import { createDb } from "./db/client";
 import { loadApiEnv } from "./env";
+import { createQuickLogParser } from "./ledger/quicklog";
+import { createLedgerRepo } from "./ledger/repo";
 import { syncReferenceData } from "./ledger/sync";
 import { createStatusRepo } from "./status";
 
@@ -25,6 +28,15 @@ const app = buildApp({
   logger,
   internalToken: env.API_INTERNAL_TOKEN,
   statusRepo: createStatusRepo(db),
+  ledger: {
+    repo: createLedgerRepo(
+      db,
+      createCipher({ dataKey: env.DATA_ENCRYPTION_KEY, indexKey: env.BLIND_INDEX_KEY }),
+      config,
+    ),
+    config,
+    parseQuickLog: createQuickLogParser(config),
+  },
 });
 
 async function shutdown(signal: string) {

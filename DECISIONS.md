@@ -148,3 +148,19 @@ It runs in the API, not the bot and not the Python service. Its test cases live 
 - **Ambiguity is an error:** "2 samosa 40" is rejected rather than guessed, because a wrong amount is worse than asking again.
 
 **Trade-off:** Phrasing outside the word lists isn't understood ("75 bucks"), and numbers inside notes ("250 chai for 2") count as a second amount. Adding words to config fixes the first; the second needs rephrasing.
+
+## D-022 · API errors are fixed codes that never echo input; unexpected errors log no message (Stage 1)
+
+**Decision:** Every API error is a small fixed JSON body:
+
+- `400 {error: "invalid", field}` for bad input (the field name only, never its value)
+- `422 {error: "unparseable", reason}` for quick-log text the parser can't read
+- `404 not_found`, `409 deleted` (editing an undone entry), `400 bad_request` (malformed JSON), `500 internal`
+
+For unexpected errors the log gets only the error type, the Postgres error code, the constraint name and the stack frames, **not the message**. Request bodies are never logged.
+
+Input is validated with zod in the routes (limits from `config/ledger.yaml`; unknown keys rejected), and again in the repository (D-020). Writes accept an optional `x-cashlit-actor: bot | dashboard` header, recorded in the audit log (default `api`).
+
+**Why:** Notes and payee names are the most private things the API handles. Fastify's default parse errors can quote the request body, and drizzle's query errors include the query parameters in their message, so either could have put a note or a payee hash into a response or a log. A fixed error vocabulary is also easier for the bot to turn into friendly messages.
+
+**Trade-off:** Debugging a 500 needs the code, constraint and stack instead of the full message. That has been enough so far, and reproducing on the test database gives the rest.

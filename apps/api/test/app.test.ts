@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
 import { isAllowedBindHost } from "../src/env";
 import type { StatusRepo } from "../src/status";
+import { fakeLedgerDeps } from "./helpers/fake-ledger";
 
 const TOKEN = "t".repeat(64);
 const silent = createLogger("test", {
@@ -12,7 +13,12 @@ const silent = createLogger("test", {
 });
 
 function app(repo: StatusRepo) {
-  return buildApp({ logger: silent, internalToken: TOKEN, statusRepo: repo });
+  return buildApp({
+    logger: silent,
+    internalToken: TOKEN,
+    statusRepo: repo,
+    ledger: fakeLedgerDeps(),
+  });
 }
 
 const okRepo: StatusRepo = {

@@ -133,6 +133,8 @@ export interface LedgerRepo {
   softDeleteAll(actor: Actor): Promise<{ batchId: string; count: number }>;
   restoreAll(batchId: string, actor: Actor): Promise<{ count: number }>;
   summary(bounds: PeriodBounds): Promise<Summary>;
+  /** Active (not archived) categories, parents first, in config order. */
+  listCategories(): Promise<CategoryRef[]>;
 }
 
 // ---------------------------------------------------------------------------
@@ -549,6 +551,21 @@ export function createLedgerRepo(db: Db, cipher: FieldCipher, config: AppConfig)
         }
         return { count: rows.length };
       });
+    },
+
+    async listCategories() {
+      return db
+        .select({
+          id: categories.id,
+          slug: categories.slug,
+          name: categories.name,
+          emoji: categories.emoji,
+          kind: categories.kind,
+          parentId: categories.parentId,
+        })
+        .from(categories)
+        .where(isNull(categories.archivedAt))
+        .orderBy(sql`${categories.parentId} nulls first`, categories.id);
     },
 
     async summary(bounds) {

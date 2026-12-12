@@ -1,0 +1,225 @@
+import { z } from "zod";
+import type { AppConfig } from "../config";
+import { formatPaise } from "../ledger/money";
+import { PERIODS, periodBounds } from "../ledger/periods";
+import type { QuickLogParser } from "../ledger/quicklog";
+import type { LedgerRepo, Summary, SummarySide, TransactionView } from "../ledger/repo";
+import { type App, actorOf, idParams, parse } from "./http";
+
+export interface LedgerRouteDeps {
+  repo: LedgerRepo;
+  config: AppConfig;
+  parseQuickLog: QuickLogParser;
+  /** Injectable clock for tests. */
+  now?: () => Date;
+}
+
+// ---------------------------------------------------------------------------
+// Response shapes (what the bot and dashboard see)
+// ---------------------------------------------------------------------------
+
+export function transactionDto(t: TransactionView) {
+  return {
+    id: t.id,
+    amountPaise: t.amountPaise,
+    amount: formatPaise(t.amountPaise),
+    direction: t.direction,
+    occurredAt: t.occurredAt.toISOString(),
+    paymentMethod: t.paymentMethod,
+    account: { slug: t.account.slug, label: t.account.label },
+    category: t.category,
+    payeeName: t.payeeName,
+    note: t.note,
+    source: t.source,
+    status: t.status,
+    deleted: t.deletedAt !== null,
+    createdAt: t.createdAt.toISOString(),
+    updatedAt: t.updatedAt.toISOString(),
+  };
+}
+
+function sideDto(side: SummarySide) {
+  return {
+    totalPaise: side.totalPaise,
+    total: formatPaise(side.totalPaise),
+    count: side.count,
+    byCategory: side.byCategory.map((l) => ({
+      category: l.category,
+      totalPaise: l.totalPaise,
+      total: formatPaise(l.totalPaise),
+      count: l.count,
+    })),
+  };
+}
+
+export function summaryDto(s: Summary) {
+  return {
+    period: s.bounds.period,
+    firstDay: s.bounds.firstDay,
+    lastDay: s.bounds.lastDay,
+    startUtc: s.bounds.start.toISOString(),
+    endUtc: s.bounds.end.toISOString(),
+    debit: sideDto(s.debit),
+    credit: sideDto(s.credit),
+    count: s.count,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------
+
+export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
+  const { repo, config } = deps;
+  const limits = config.ledger.limits;
+  const now = deps.now ?? (() => new Date());
+
+  // --- input schemas, limits from config/ledger.yaml ---
+  const amountPaise = z.number().int().min(limits.min_amount_paise).max(limits.max_amount_paise);
+  const direction = z.enum(["debit", "credit"]);
+  const paymentMethod = z.string().refine((m) => config.ledger.payment_methods.includes(m));
+  const occurredAt = z.iso.datetime({ offset: true }).transform((s) => new Date(s));
+  const categoryId = z.number().int().positive().max(32_767);
+  const note = z.string().max(limits.max_note_chars);
+  const payeeName = z.string().max(limits.max_payee_chars);
+  const clientRef = z.string().regex(/^[A-Za-z0-9:_-]{1,100}$/);
+
+  const quickLogBody = z.strictObject({
+    // The parser enforces the real limit (max_quicklog_chars) and says "too_long".
+    text: z.string().max(4096),
+    clientRef: clientRef.optional(),
+  });
+
+  const createBody = z.strictObject({
+    amountPaise,
+    direction,
+    occurredAt: occurredAt.optional(),
+    paymentMethod: paymentMethod.optional(),
+    categoryId: categoryId.nullable().optional(),
+    payeeName: payeeName.nullable().optional(),
+    note: note.nullable().optional(),
+    clientRef: clientRef.optional(),
+  });
+
+  const patchBody = z
+    .strictObject({
+      amountPaise: amountPaise.optional(),
+      direction: direction.optional(),
+      occurredAt: occurredAt.optional(),
+      paymentMethod: paymentMethod.optional(),
+      categoryId: categoryId.nullable().optional(),
+      payeeName: payeeName.nullable().optional(),
+      note: note.nullable().optional(),
+    })
+    .refine((p) => Object.keys(p).length > 0);
+
+  const listQuery = z.strictObject({
+    from: occurredAt.optional(),
+    to: occurredAt.optional(),
+    limit: z.coerce.number().int().min(1).max(limits.max_list_page).optional(),
+    cursor: z.string().max(200).optional(),
+  });
+
+  const summaryQuery = z.strictObject({ period: z.enum(PERIODS) });
+  const categoriesQuery = z.strictObject({ kind: z.enum(["expense", "income"]).optional() });
+
+  // --- quick log: free text → parsed → saved ---
+  app.post("/v1/quick-log", async (req, reply) => {
+    const body = parse(quickLogBody, req.body);
+    const actor = actorOf(req);
+    const parsed = deps.parseQuickLog(body.text, now());
+    if (!parsed.ok) return reply.code(422).send({ error: "unparseable", reason: parsed.reason });
+
+    const categories = await repo.listCategories();
+    const categoryId = parsed.categorySlug
+      ? (categories.find((c) => c.slug === parsed.categorySlug)?.id ?? null)
+      : null;
+    const { created, transaction } = await repo.create(
+      {
+        amountPaise: parsed.amountPaise,
+        direction: parsed.direction,
+        occurredAt: parsed.occurredAt,
+        paymentMethod: parsed.paymentMethod,
+        categoryId,
+        payeeName: parsed.payeeName,
+        note: parsed.note,
+        source: "manual",
+        clientRef: body.clientRef ?? null,
+      },
+      actor,
+    );
+    return reply.code(created ? 201 : 200).send({
+      created,
+      needsCategory: transaction.category === null,
+      transaction: transactionDto(transaction),
+    });
+  });
+
+  // --- structured create (dashboard, scripts) ---
+  app.post("/v1/transactions", async (req, reply) => {
+    const body = parse(createBody, req.body);
+    const { created, transaction } = await repo.create(
+      {
+        ...body,
+        occurredAt: body.occurredAt ?? now(),
+        paymentMethod: body.paymentMethod ?? config.quicklog.default_payment_method,
+        source: "manual",
+        clientRef: body.clientRef ?? null,
+      },
+      actorOf(req),
+    );
+    return reply
+      .code(created ? 201 : 200)
+      .send({ created, transaction: transactionDto(transaction) });
+  });
+
+  app.get("/v1/transactions", async (req) => {
+    const q = parse(listQuery, req.query, "query");
+    const { items, nextCursor } = await repo.list(q);
+    return { items: items.map(transactionDto), nextCursor };
+  });
+
+  app.get("/v1/transactions/:id", async (req, reply) => {
+    const { id } = parse(idParams, req.params, "id");
+    const t = await repo.get(id);
+    if (!t) return reply.code(404).send({ error: "not_found" });
+    return { transaction: transactionDto(t) };
+  });
+
+  app.patch("/v1/transactions/:id", async (req) => {
+    const { id } = parse(idParams, req.params, "id");
+    const patch = parse(patchBody, req.body);
+    return { transaction: transactionDto(await repo.update(id, patch, actorOf(req))) };
+  });
+
+  app.delete("/v1/transactions/:id", async (req) => {
+    const { id } = parse(idParams, req.params, "id");
+    const { changed, transaction } = await repo.softDelete(id, actorOf(req));
+    return { changed, transaction: transactionDto(transaction) };
+  });
+
+  app.post("/v1/transactions/:id/restore", async (req) => {
+    const { id } = parse(idParams, req.params, "id");
+    const { changed, transaction } = await repo.restore(id, actorOf(req));
+    return { changed, transaction: transactionDto(transaction) };
+  });
+
+  // --- totals ---
+  app.get("/v1/summary", async (req) => {
+    const { period } = parse(summaryQuery, req.query, "period");
+    const bounds = periodBounds(
+      period,
+      now(),
+      config.ledger.display_timezone,
+      config.ledger.week_starts_on,
+    );
+    return summaryDto(await repo.summary(bounds));
+  });
+
+  // --- categories for pickers ---
+  app.get("/v1/categories", async (req) => {
+    const { kind } = parse(categoriesQuery, req.query, "kind");
+    const all = await repo.listCategories();
+    return { categories: kind ? all.filter((c) => c.kind === kind) : all };
+  });
+}

@@ -1,12 +1,15 @@
 import type { Logger } from "@cashlit/shared";
 import Fastify from "fastify";
 import { isValidBearer } from "./auth";
+import { registerErrorHandler } from "./routes/http";
+import { type LedgerRouteDeps, registerLedgerRoutes } from "./routes/ledger";
 import type { StatusRepo } from "./status";
 
 export interface AppDeps {
   logger: Logger;
   internalToken: string;
   statusRepo: StatusRepo;
+  ledger: LedgerRouteDeps;
 }
 
 /** Routes that don't need the bearer token. Everything else does. */
@@ -28,6 +31,8 @@ export function buildApp(deps: AppDeps) {
     }
   });
 
+  registerErrorHandler(app);
+
   app.get("/v1/health", async () => ({ status: "ok" }));
 
   app.get("/v1/status", async (req, reply) => {
@@ -44,6 +49,8 @@ export function buildApp(deps: AppDeps) {
       return reply.code(503).send({ status: "degraded", db: "down" });
     }
   });
+
+  registerLedgerRoutes(app, deps.ledger);
 
   return app;
 }
