@@ -42,3 +42,22 @@ describe("createLogger", () => {
     expect(String(lines[0]?.time)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
   });
 });
+
+describe("createLogger serializers", () => {
+  it("keeps useful request/response/error fields but redacts their values", () => {
+    const { lines, destination } = capture();
+    const log = createLogger("test", { destination });
+    log.info({ req: { method: "GET", url: "/v1/x?upi=ramesh.k@okaxis", ip: "127.0.0.1" } }, "in");
+    log.info({ res: { statusCode: 200, headers: { secret: "x" } } }, "out");
+    log.error({ err: new Error("bad payee ramesh.k@okaxis") }, "boom");
+
+    expect(lines[0]?.req).toEqual({
+      method: "GET",
+      url: "/v1/x?upi=[REDACTED:upi_id]",
+      remoteAddress: "127.0.0.1",
+    });
+    expect(lines[1]?.res).toEqual({ statusCode: 200 });
+    expect(JSON.stringify(lines[2])).not.toContain("okaxis");
+    expect(lines[2]?.err).toMatchObject({ message: "bad payee [REDACTED:upi_id]" });
+  });
+});

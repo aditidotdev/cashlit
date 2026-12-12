@@ -1,0 +1,49 @@
+import type { Logger } from "@paisa/shared";
+import Fastify from "fastify";
+import { isValidBearer } from "./auth";
+import type { StatusRepo } from "./status";
+
+export interface AppDeps {
+  logger: Logger;
+  internalToken: string;
+  statusRepo: StatusRepo;
+}
+
+/** Routes that don't need the bearer token. Everything else does. */
+const PUBLIC_ROUTES = new Set(["/v1/health"]);
+
+export function buildApp(deps: AppDeps) {
+  const app = Fastify({
+    loggerInstance: deps.logger,
+    bodyLimit: 64 * 1024,
+    return503OnClosing: true,
+  });
+
+  app.addHook("onRequest", async (req, reply) => {
+    const route = req.routeOptions.url;
+    if (route && PUBLIC_ROUTES.has(route)) return;
+    if (!isValidBearer(req.headers.authorization, deps.internalToken)) {
+      req.log.warn({ event: "auth_rejected", route: route ?? "unknown" }, "rejected request");
+      return reply.code(401).send({ error: "unauthorized" });
+    }
+  });
+
+  app.get("/v1/health", async () => ({ status: "ok" }));
+
+  app.get("/v1/status", async (req, reply) => {
+    try {
+      const info = await deps.statusRepo.getStatus();
+      return {
+        status: "ok",
+        db: "ok",
+        schemaVersion: info.schemaVersion,
+        dbTimeUtc: info.dbTime.toISOString(),
+      };
+    } catch (err) {
+      req.log.error({ event: "status_db_error", err }, "database check failed");
+      return reply.code(503).send({ status: "degraded", db: "down" });
+    }
+  });
+
+  return app;
+}

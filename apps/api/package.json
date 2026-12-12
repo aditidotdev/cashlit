@@ -8,5 +8,15 @@
     "start": "tsx src/index.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts"
+  },
+  "dependencies": {
+    "@paisa/shared": "*",
+    "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.9",
+    "postgres": "^4.3.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "drizzle-kit": "^0.31.11"
   }
 }

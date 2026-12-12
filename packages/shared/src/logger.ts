@@ -3,10 +3,22 @@ import { getRedactor } from "./redact";
 
 export type { Logger } from "pino";
 
+/** Keys handled by serializers below (they redact their own output). */
+const SERIALIZED_KEYS = new Set(["req", "res", "err"]);
+
+interface RequestLike {
+  method?: string;
+  url?: string;
+  ip?: string;
+  socket?: { remoteAddress?: string };
+}
+
 /**
- * Structured JSON logger. Every message string, merged object and child
- * binding passes through the redactor before it is written, so callers
- * can't forget to redact.
+ * Structured JSON logger with redaction that callers can't forget:
+ * - message strings: redacted in the logMethod hook
+ * - merged objects: redacted in formatters.log (except req/res/err)
+ * - req/res/err: minimal serializers whose output is redacted
+ * - child bindings: redacted in formatters.bindings
  */
 export function createLogger(
   service: string,
@@ -20,10 +32,29 @@ export function createLogger(
     formatters: {
       level: (label) => ({ level: label }),
       bindings: (bindings) => redactor.redactValue(bindings),
+      log: (obj) => {
+        const out: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(obj)) {
+          out[key] = SERIALIZED_KEYS.has(key) ? value : redactor.redactValue({ [key]: value })[key];
+        }
+        return out;
+      },
+    },
+    serializers: {
+      req: (req: RequestLike) =>
+        redactor.redactValue({
+          method: req.method,
+          url: req.url,
+          remoteAddress: req.ip ?? req.socket?.remoteAddress,
+        }),
+      res: (res: { statusCode?: number }) => ({ statusCode: res.statusCode }),
+      err: (err: Error) => redactor.redactValue(pino.stdSerializers.err(err)),
     },
     hooks: {
       logMethod(args, method) {
-        const safe = args.map((arg) => redactor.redactValue(arg));
+        const safe = args.map((arg) =>
+          typeof arg === "string" ? redactor.redactString(arg) : arg,
+        );
         return method.apply(this, safe as Parameters<typeof method>);
       },
     },
