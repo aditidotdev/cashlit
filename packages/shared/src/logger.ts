@@ -18,7 +18,9 @@ interface RequestLike {
  * - message strings: redacted in the logMethod hook
  * - merged objects: redacted in formatters.log (except req/res/err)
  * - req/res/err: minimal serializers whose output is redacted
- * - child bindings: redacted in formatters.bindings
+ * - base bindings: redacted in formatters.bindings
+ * - child() bindings: pino skips formatters.bindings for children, so child() is
+ *   wrapped below (inherited by grandchildren through the prototype chain)
  */
 export function createLogger(
   service: string,
@@ -59,5 +61,11 @@ export function createLogger(
       },
     },
   };
-  return options.destination ? pino(config, options.destination) : pino(config);
+  const logger = options.destination ? pino(config, options.destination) : pino(config);
+  const originalChild = logger.child;
+  // A plain function (not bound): `this` is whichever logger child() was called on.
+  logger.child = function (this: Logger, bindings, childOptions) {
+    return originalChild.call(this, redactor.redactValue(bindings), childOptions);
+  } as typeof logger.child;
+  return logger;
 }

@@ -72,4 +72,4 @@ One entry per non-obvious choice: what we decided, why, and what we gave up. New
 ## D-012 · Redaction runs after serialization for req/res/err (Stage 0)
 
 **Decision:** The logger redacts message strings in a pino hook, plain objects in `formatters.log`, and `req`/`res`/`err` through minimal serializers whose output is redacted.
-**Why:** Redacting before serialization turned Fastify's request objects into `{}` (the first version did this). Minimal serializers also mean headers are never logged.
+**Why:** Redacting before serialization turned Fastify's request objects into `{}` (the first version did this). Minimal serializers also mean headers are never logged. Also, pino doesn't run `formatters.bindings` on `child()` loggers, so a field like `payee` bound to a child logged in clear text. `child()` is now wrapped to redact its bindings. The test suite caught this on its first run under Node 24.

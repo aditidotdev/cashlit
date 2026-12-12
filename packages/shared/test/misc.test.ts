@@ -36,13 +36,13 @@ describe("parseEnv", () => {
   });
   it("names missing variables without echoing values", () => {
     try {
-      parseEnv(schema, { SECRET_TOKEN: "leakyvalue", PORT: "x" });
+      parseEnv(schema, { SECRET_TOKEN: "leaky", PORT: "x" });
       expect.unreachable();
     } catch (e) {
       const msg = (e as Error).message;
       expect(msg).toContain("SECRET_TOKEN");
       expect(msg).toContain("PORT");
-      expect(msg).not.toContain("leakyvalue");
+      expect(msg).not.toContain("leaky");
     }
   });
 });

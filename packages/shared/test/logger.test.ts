@@ -36,6 +36,14 @@ describe("createLogger", () => {
     });
   });
 
+  it("redacts grandchild bindings and keeps parent bindings", () => {
+    const { lines, destination } = capture();
+    const log = createLogger("test", { destination });
+    log.child({ source: "sms" }).child({ payee: "X Y", reqId: "r1" }).info("hi");
+    expect(lines[0]).toMatchObject({ source: "sms", reqId: "r1", payee: "[REDACTED:key]" });
+    expect(JSON.stringify(lines[0])).not.toContain("X Y");
+  });
+
   it("writes UTC ISO timestamps", () => {
     const { lines, destination } = capture();
     createLogger("test", { destination }).info("hello");
