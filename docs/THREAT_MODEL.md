@@ -56,6 +56,6 @@ Version 1 · Stage 0 · 12 Dec 2026. Review at the end of every stage and in ful
 ## Owner checklist
 
 - [x] Telegram 2-step verification on (Settings → Privacy and Security)
-- [ ] `sudo ufw default deny incoming && sudo ufw enable`
+- [x] `sudo ufw default deny incoming && sudo ufw enable`
 - [x] BotFather: `/setjoingroups` → Disable
 - [x] Tailscale: only my own devices in the tailnet
