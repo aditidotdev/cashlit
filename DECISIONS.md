@@ -75,10 +75,12 @@ One entry per non-obvious choice: what we decided, why, and what we gave up. New
 **Why:** Redacting before serialization turned Fastify's request objects into `{}` (the first version did this). Minimal serializers also mean headers are never logged. Also, pino doesn't run `formatters.bindings` on `child()` loggers, so a field like `payee` bound to a child logged in clear text. `child()` is now wrapped to redact its bindings. The test suite caught this on its first run under Node 24.
 
 ## D-013 · Longer connection-attempt timeout for outbound calls (Stage 0)
+
 **Decision:** The bot and setup scripts call `configureOutboundNetwork()`, which raises Node's per-address connection attempt timeout from 250 ms to 2 s.
 **Why:** On the home network IPv6 has no route, and the IPv4 handshake to `api.telegram.org` sometimes takes over 250 ms. Node's "happy eyeballs" then gave up with `ETIMEDOUT` on about 1 in 12 requests (23/25 succeeded vs 25/25 with the fix). Forcing `ipv4first` alone did not help.
 **Trade-off:** If an address is truly dead, failover to the next one takes up to 2 s instead of 250 ms. Irrelevant for a polling bot.
 
 ## D-014 · Fatal errors go through the redacting logger (Stage 0)
+
 **Decision:** The bot catches startup errors and registers `uncaughtException`/`unhandledRejection` handlers that log through the redacting logger; `whoami` prints redacted messages.
 **Why:** The first real run crashed with an uncaught grammY error, which Node printed raw, **including the bot token** (grammY puts it in the request URL). The token had to be revoked. Shared redaction tests now include that exact URL shape.

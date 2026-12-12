@@ -2,7 +2,7 @@
 
 A self-hosted, single-user personal finance agent used through Telegram. It tracks spending, plans investments around goals and sends reminders. It is read-only: it never logs into a bank or moves money.
 
-**Status:** Stage 0, setup and foundations.
+**Status:** Stage 0 (setup and foundations) complete. Next: Stage 1, core ledger and manual entry.
 
 ## Layout
 
