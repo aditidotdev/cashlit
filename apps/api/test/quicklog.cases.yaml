@@ -1,0 +1,176 @@
+# Quick-log parser cases, run by apps/api/test/quicklog.test.ts.
+# Every case is parsed at the same fixed time: Sunday 13 Dec 2026, 14:00 IST
+# (2026-12-13T08:30:00Z). All names and notes are made up.
+#
+# For success cases, any field left out takes its default:
+#   direction: debit, method: upi, category: null, payee: null, note: null,
+#   occurred_at: the fixed "now"
+# `amount` is in paise (₹1 = 100).
+# Failure cases give only `error`.
+
+cases:
+  # --- everyday debits ---
+  - input: "250 chai"
+    amount: 25000
+    category: chai_snacks
+    note: chai
+  - input: "120 auto cash"
+    amount: 12000
+    method: cash
+    category: auto_cab
+    note: auto
+  - input: "₹1,250.50 groceries card"
+    amount: 125050
+    method: card
+    category: groceries
+    note: groceries
+  - input: "1.5k rent netbanking"
+    amount: 150000
+    method: netbanking
+    category: rent
+    note: rent
+  - input: "Swiggy 340 GPay"
+    amount: 34000
+    category: eating_out
+    note: Swiggy
+  - input: "rs 60 tea"
+    amount: 6000
+    category: chai_snacks
+    note: tea
+  - input: "₹ 75 coffee"
+    amount: 7500
+    category: chai_snacks
+    note: coffee
+  - input: "75rs coffee"
+    amount: 7500
+    category: chai_snacks
+    note: coffee
+  - input: "75 rs coffee"
+    amount: 7500
+    category: chai_snacks
+    note: coffee
+  - input: "4500 electricity bill"
+    amount: 450000
+    category: electricity
+    note: electricity bill
+  - input: "recharge 299 jio upi"
+    amount: 29900
+    category: mobile_internet
+    note: recharge jio
+  - input: "spent 300 on petrol"
+    amount: 30000
+    category: fuel
+    note: petrol
+  - input: "250 CHAI CASH"
+    amount: 25000
+    method: cash
+    category: chai_snacks
+    note: CHAI
+  - input: "  250    chai.  "
+    amount: 25000
+    category: chai_snacks
+    note: chai
+  - input: "🍕 450 pizza night"
+    amount: 45000
+    category: eating_out
+    note: "🍕 pizza night"
+  - input: "450 something random"
+    amount: 45000
+    note: something random
+  - input: "999"
+    amount: 99900
+  - input: "250/- haircut"
+    amount: 25000
+    category: personal_care
+    note: haircut
+
+  # --- payees ---
+  - input: "500 to Rohit for movie"
+    amount: 50000
+    payee: Rohit
+    category: movies_events
+    note: movie
+  - input: "paid 2000 to Sharma Ji rent"
+    amount: 200000
+    payee: Sharma Ji
+    category: rent
+    note: rent
+  - input: "1200 to"
+    amount: 120000
+
+  # --- money in ---
+  - input: "got 5000 from papa"
+    amount: 500000
+    direction: credit
+    payee: papa
+  - input: "+200 refund"
+    amount: 20000
+    direction: credit
+    category: refund
+    note: refund
+  - input: "+ 200 cashback"
+    amount: 20000
+    direction: credit
+    category: refund
+    note: cashback
+  - input: "salary 45000"
+    amount: 4500000
+    direction: credit
+    category: salary
+    note: salary
+  - input: "received 1200 refund from Amazon"
+    amount: 120000
+    direction: credit
+    payee: Amazon
+    category: refund
+    note: refund
+  # "gift" is an expense category, so it can't categorise money coming in.
+  - input: "got 2000 gift from mama"
+    amount: 200000
+    direction: credit
+    payee: mama
+    note: gift
+  # "interest" is an income category, so it doesn't fit money going out.
+  - input: "500 interest"
+    amount: 50000
+    note: interest
+
+  # --- dates ---
+  - input: "90 lunch yesterday"
+    amount: 9000
+    category: eating_out
+    note: lunch
+    occurred_at: "2026-12-12T08:30:00.000Z"
+  - input: "90 lunch kal"
+    amount: 9000
+    category: eating_out
+    note: lunch
+    occurred_at: "2026-12-12T08:30:00.000Z"
+  - input: "50 bus yesterday cash"
+    amount: 5000
+    method: cash
+    category: metro_bus
+    note: bus
+    occurred_at: "2026-12-12T08:30:00.000Z"
+  - input: "today 40 tea"
+    amount: 4000
+    category: chai_snacks
+    note: tea
+
+  # --- failures ---
+  - input: "hello"
+    error: no_amount
+  - input: ""
+    error: empty
+  - input: "     "
+    error: empty
+  - input: "2 samosa 40"
+    error: multiple_amounts
+  - input: "0 chai"
+    error: amount_out_of_range
+  - input: "-50 chai"
+    error: amount_out_of_range
+  - input: "20000000 tv"
+    error: amount_out_of_range
+  - input: "250.555 chai"
+    error: no_amount

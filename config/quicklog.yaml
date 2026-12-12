@@ -2,11 +2,18 @@
 # "got 5000 from papa"). Loaded and validated by apps/api/src/config/quicklog.ts.
 #
 # All words are lower-case single words; the parser lower-cases input before matching.
-# A word may appear in only one of: payment_methods, date_words, category_keywords
+# A word may appear in only one of: payment_methods, date_words, category_keywords,
+# payee_markers, filler_words, currency_words
 # (credit_words may overlap with category_keywords, e.g. "salary").
 
 # Any of these words makes the entry a credit (money in). A leading "+" does too.
 credit_words: [got, received, receive, recd, credited, salary, refund, cashback]
+
+# Dropped from the start of the note ("paid 500 to Rohit for movie" → note "movie").
+filler_words: [paid, spent, gave, sent, bought, for, on, at]
+
+# Currency words are never part of the note ("75 rs coffee" → note "coffee").
+currency_words: [rs, inr, rupees, rupee, "₹"]
 
 # Words after which the next words name the payee.
 payee_markers:

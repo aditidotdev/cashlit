@@ -118,10 +118,33 @@ One entry per non-obvious choice: what we decided, why, and what we gave up. New
 ## D-020 · Ledger write rules: one DB transaction per change, kind-checked categories (Stage 1)
 
 **Decision:** All ledger writes go through `apps/api/src/ledger/repo.ts`. Each create, edit, undo and restore locks the row, makes the change and writes exactly one `audit_log` row in the **same database transaction**, so a change without its audit entry can't exist. A patch that changes nothing writes nothing.
+
 - A category's kind must match the direction (expense for money out, income for money in). Flipping in/out clears a category that no longer fits, and marks the entry unconfirmed.
 - An entry is "confirmed" once it has a category.
 - `/delete_all` stamps every row with one `deleted_batch` id, so its undo restores exactly that batch and leaves entries you undid earlier alone.
 - Summaries roll sub-categories up to their top-level category and keep "uncategorised" as its own line.
 - Money is parsed and formatted with string and `BigInt` maths only. Period bounds are computed in the display time zone and queried as UTC.
+
 **Why:** The audit trail must be complete to be trusted, and a category like "Salary" on money going out would quietly corrupt totals. Repo-level checks repeat the API's validation on purpose: the database layer is the last line of defence when a second interface (the dashboard) arrives.
 **Trade-off:** Validation happens in two places (API and repo). The API's job is friendly error messages; the repo's is correctness.
+
+## D-021 · Quick-log parser: rule-based TypeScript inside the API, kept after LLMs arrive (Stage 1)
+
+**Decision:** `apps/api/src/ledger/quicklog.ts` turns messages like "250 chai", "120 auto cash" and "got 5000 from papa" into structured fields, using only the word lists in `config/quicklog.yaml`:
+
+- **Amount:** exactly one; `₹`, `rs`, `1.5k` and `250/-` are understood. Two amounts are an error, not a guess.
+- **Direction:** money in for a credit word, a `+` sign or "from <payee>".
+- **Payee:** up to 3 words after `to` or `from`.
+- **Method, date and category:** a payment-method word sets the method, `yesterday` or `kal` sets the date, and the first keyword whose category fits the direction sets the category.
+- **Note:** whatever words are left.
+
+It runs in the API, not the bot and not the Python service. Its test cases live in `apps/api/test/quicklog.cases.yaml` (40 cases).
+
+**Why:**
+
+- **In the API:** every interface (bot now, dashboard later) gets the same parsing.
+- **TypeScript, not Python:** Stage 1 needs no extra process. Python is kept for raw bank SMS and email parsing from Stage 2.
+- **Rule-based:** it's instant, free and private. Even after the local LLM arrives (Stage 3), the rules go first and the LLM handles only what they can't.
+- **Ambiguity is an error:** "2 samosa 40" is rejected rather than guessed, because a wrong amount is worse than asking again.
+
+**Trade-off:** Phrasing outside the word lists isn't understood ("75 bucks"), and numbers inside notes ("250 chai for 2") count as a second amount. Adding words to config fixes the first; the second needs rephrasing.

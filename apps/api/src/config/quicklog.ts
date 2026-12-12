@@ -4,6 +4,8 @@ import { firstDuplicate, slug, word } from "./schemas";
 export const quicklogSchema = z
   .strictObject({
     credit_words: z.array(word),
+    filler_words: z.array(word).default([]),
+    currency_words: z.array(word).default([]),
     payee_markers: z.strictObject({
       credit: z.array(word),
       debit: z.array(word),
@@ -28,6 +30,8 @@ export const quicklogSchema = z
       ["date_words", dateWords],
       ["category_keywords", keywordWords],
       ["payee_markers", markerWords],
+      ["filler_words", cfg.filler_words],
+      ["currency_words", cfg.currency_words],
     ];
     for (const [name, words] of groups) {
       const dup = firstDuplicate(words);
@@ -43,7 +47,12 @@ export const quicklogSchema = z
     }
     // Credit words may double as category keywords ("salary"), but not as anything else.
     const clashCredit = cfg.credit_words.find(
-      (w) => methodWords.includes(w) || dateWords.includes(w) || markerWords.includes(w),
+      (w) =>
+        methodWords.includes(w) ||
+        dateWords.includes(w) ||
+        markerWords.includes(w) ||
+        cfg.filler_words.includes(w) ||
+        cfg.currency_words.includes(w),
     );
     if (clashCredit) issue(["credit_words"], `word "${clashCredit}" is also used elsewhere`);
   });
