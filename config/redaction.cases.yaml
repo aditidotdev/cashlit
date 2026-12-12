@@ -34,6 +34,9 @@ strings:
   - name: Telegram bot token
     input: "token 123456789:AAFakeFakeFakeFakeFakeFakeFakeFake12 leaked"
     expected: "token [REDACTED:bot_token] leaked"
+  - name: bot token inside a Telegram API URL (how grammY errors show it)
+    input: "request to https://api.telegram.org/bot123456789:AAFakeFakeFakeFakeFakeFakeFakeFake12/deleteWebhook failed"
+    expected: "request to https://api.telegram.org/bot[REDACTED:bot_token]/deleteWebhook failed"
   - name: amounts, dates and short numbers stay
     input: "spent 1,250.50 on 12 Dec 2026 at 6:05 pm, 3 items, order 4512"
     expected: "spent 1,250.50 on 12 Dec 2026 at 6:05 pm, 3 items, order 4512"

@@ -69,3 +69,18 @@ describe("createLogger serializers", () => {
     expect(lines[2]?.err).toMatchObject({ message: "bad payee [REDACTED:upi_id]" });
   });
 });
+
+describe("createLogger with grammY-style errors", () => {
+  it("redacts the bot token from a nested cause (HttpError.error)", () => {
+    const { lines, destination } = capture();
+    const token = "123456789:AAFakeFakeFakeFakeFakeFakeFakeFake12";
+    const cause = new Error(`request to https://api.telegram.org/bot${token}/deleteWebhook failed`);
+    const err = Object.assign(new Error("Network request for 'deleteWebhook' failed!"), {
+      error: cause,
+    });
+    createLogger("test", { destination }).fatal({ err }, "fatal error");
+    const raw = JSON.stringify(lines);
+    expect(raw).not.toContain("AAFake");
+    expect(raw).toContain("bot[REDACTED:bot_token]/deleteWebhook");
+  });
+});

@@ -7,10 +7,11 @@
  * The ID is printed to this terminal only. It is not logged and the bot
  * sends no reply. Stop the main bot first (Telegram allows one poller).
  */
-import { loadDotEnv, parseEnv } from "@paisa/shared";
+import { configureOutboundNetwork, loadDotEnv, parseEnv, redact } from "@paisa/shared";
 import { Bot } from "grammy";
 import { z } from "zod";
 
+configureOutboundNetwork();
 loadDotEnv();
 const env = parseEnv(z.object({ TELEGRAM_BOT_TOKEN: z.string().min(20) }));
 const bot = new Bot(env.TELEGRAM_BOT_TOKEN);
@@ -26,6 +27,14 @@ bot.on("message", async (ctx) => {
   await bot.stop();
 });
 
-await bot.api.deleteWebhook();
-console.log("Waiting for a message. Send anything to your bot from Telegram... (Ctrl+C to quit)");
-await bot.start({ allowed_updates: ["message"], drop_pending_updates: true });
+try {
+  await bot.api.deleteWebhook();
+  console.log("Waiting for a message. Send anything to your bot from Telegram... (Ctrl+C to quit)");
+  await bot.start({ allowed_updates: ["message"], drop_pending_updates: true });
+} catch (err) {
+  // Never print the raw error: grammY puts the bot token in request URLs.
+  const e = err as Error & { error?: Error };
+  console.error("Could not reach Telegram:", redact(e.message));
+  if (e.error) console.error("Cause:", redact(e.error.message));
+  process.exitCode = 1;
+}
