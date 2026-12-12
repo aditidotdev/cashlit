@@ -22,7 +22,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:migrate": "npm run db:migrate -w @paisa/api",
     "db:generate": "npm run db:generate -w @paisa/api",
-    "whoami": "tsx scripts/whoami.ts"
+    "whoami": "tsx scripts/whoami.ts",
+    "test:py": "cd services/parser && uv run pytest",
+    "lint:py": "cd services/parser && uv run ruff check . && uv run ruff format --check ."
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

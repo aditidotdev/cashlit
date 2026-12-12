@@ -8,6 +8,8 @@
     "start": "tsx src/index.ts"
   },
   "dependencies": {
-    "@paisa/shared": "*"
+    "@paisa/shared": "*",
+    "grammy": "^1.48.0",
+    "zod": "^4.6.7"
   }
 }
