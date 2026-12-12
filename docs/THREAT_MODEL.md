@@ -49,7 +49,7 @@ Version 1 · Stage 0 · 12 Dec 2026. Review at the end of every stage and in ful
 
 ## Accepted risks
 
-1. **Unencrypted laptop disk** (T6, D-009) until the always-on mini PC with full-disk encryption. Before Stage 1 starts: decide whether manual entries (amount, category, short note) are acceptable here.
+1. **Unencrypted laptop disk** (T6, D-009) until the always-on mini PC with full-disk encryption. Decided: manual entries are allowed on the laptop, with the `note` field encrypted in code; no bank SMS, statements or account numbers until the mini PC.
 2. **Telegram sees chat content** (T8). Keep messages to categories and totals.
 3. **A single laptop is a single point of failure** until backups exist (Stage 8).
 

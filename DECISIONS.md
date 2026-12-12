@@ -56,7 +56,7 @@ One entry per non-obvious choice: what we decided, why, and what we gave up. New
 
 **Decision:** The laptop's Linux partitions are not encrypted (ext4, dual boot with Windows). Re-installing with LUKS is postponed; full-disk encryption is required on the always-on mini PC.
 **Why:** In-place encryption isn't practical, and a reinstall costs about half a day before any code exists.
-**Accepted risk:** If the laptop is lost or stolen, anything in Postgres or `.env` is readable. **Mitigation:** no real bank SMS, statements or account numbers on the laptop until the mini PC exists; sensitive fields will be encrypted in code from Stage 1. Still open: whether manual Stage 1 entries (amount, category, short note) are acceptable here.
+**Accepted risk:** If the laptop is lost or stolen, anything in Postgres or `.env` is readable. **Mitigation:** no real bank SMS, statements or account numbers on the laptop until the mini PC exists; sensitive fields will be encrypted in code from Stage 1. **Resolved 12 Dec 2026:** manual entries (amount, category, payment method, short note) are acceptable on the laptop, on condition that the free-text `note` field is encrypted in code (application-level encryption, key only in `.env`) from Stage 1. Bank SMS, statements and account numbers still wait for the mini PC.
 
 ## D-010 · Node 24 LTS (Stage 0)
 
