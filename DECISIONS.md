@@ -89,3 +89,16 @@ One entry per non-obvious choice: what we decided, why, and what we gave up. New
 
 **Decision:** The project was renamed from "Paisa Buddy" (folder `money_tracker/`) to **Cashlit**: npm scope `@cashlit/*`, Python package `cashlit_parser`, compose project and Postgres database `cashlit`.
 **Why:** Owner's choice of product name. Done right after Stage 0 while the rename was cheap; the database held only the Stage 0 `schema_version` row, so it was recreated rather than migrated. Older commits keep the old names.
+
+## D-016 · Field encryption: AES-256-GCM with the column bound in (Stage 1)
+
+**Decision:** Free text that names people or describes spending (transaction notes, payee names, the export email) is encrypted in code before it reaches Postgres (`apps/api/src/crypto.ts`). Each value is stored as `v1.<iv>.<tag>.<ciphertext>` (base64url): AES-256-GCM, a random 12-byte IV per value, and a "purpose" such as `transactions.note` bound in as additional authenticated data. The key (`DATA_ENCRYPTION_KEY`) lives only in `.env` on the server.
+**Why:** D-009 allowed manual entries on the unencrypted laptop only if the note is encrypted in code. GCM detects any tampering. Binding the purpose means a ciphertext copied into another column (e.g. a note pasted over a payee name) fails to decrypt instead of showing the wrong data. The `v1` prefix allows key rotation later without re-encrypting everything at once.
+**What it does not protect:** amounts, dates, categories and methods stay readable, because SQL has to sum and group them. On a stolen laptop the key sits on the same disk as the data, so field encryption mainly protects against leaked database dumps or backups, database-only access and logs. Full-disk encryption on the mini PC is still required.
+**Trade-off:** You can't search or sort notes in SQL. If the key is lost, the encrypted fields are gone, so keep a copy of the key in a password manager.
+
+## D-017 · Payees found through a keyed blind index (Stage 1)
+
+**Decision:** Payee names are encrypted like notes. To find "the same payee" without decrypting every row, each payee also stores `name_hash`: HMAC-SHA256 of the normalised name (NFKC, trimmed, lower-case, single spaces) under a separate `BLIND_INDEX_KEY`, with a domain prefix (`payee_name:v1:`).
+**Why:** Payee memory (Stage 3) needs an exact-match lookup. A plain SHA-256 of a short name like "papa" can be reversed by guessing; a keyed HMAC can't be computed without the key. A separate key means leaking the index key doesn't reveal the data key, and the reverse.
+**Trade-off:** Only exact matches after normalisation ("Papa" = "papa ", but "Papa ji" ≠ "papa"). Fuzzy matching would need decryption in code, which is fine at single-user scale if ever needed.

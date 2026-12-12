@@ -10,20 +10,32 @@ export function isAllowedBindHost(host: string): boolean {
   return b >= 64 && b <= 127 && c <= 255 && d <= 255;
 }
 
-const schema = z.object({
-  API_HOST: z
-    .string()
-    .default("127.0.0.1")
-    .refine(isAllowedBindHost, "must be 127.0.0.1, ::1 or a Tailscale 100.x address"),
-  API_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-  API_INTERNAL_TOKEN: z.string().min(32, "must be at least 32 characters"),
-  DATABASE_URL: z.url().refine((u) => u.startsWith("postgres"), "must be a postgres:// URL"),
-  LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error"]).default("info"),
-});
+const hexKey = z
+  .string()
+  .regex(/^[0-9a-fA-F]{64}$/, "must be 64 hex characters (generate with: openssl rand -hex 32)");
 
-export type ApiEnv = z.infer<typeof schema>;
+export const apiEnvSchema = z
+  .object({
+    API_HOST: z
+      .string()
+      .default("127.0.0.1")
+      .refine(isAllowedBindHost, "must be 127.0.0.1, ::1 or a Tailscale 100.x address"),
+    API_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    API_INTERNAL_TOKEN: z.string().min(32, "must be at least 32 characters"),
+    DATABASE_URL: z.url().refine((u) => u.startsWith("postgres"), "must be a postgres:// URL"),
+    LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error"]).default("info"),
+    // Field encryption (DECISIONS.md D-016/D-017). Lose these and encrypted notes are gone.
+    DATA_ENCRYPTION_KEY: hexKey,
+    BLIND_INDEX_KEY: hexKey,
+  })
+  .refine((e) => e.DATA_ENCRYPTION_KEY.toLowerCase() !== e.BLIND_INDEX_KEY.toLowerCase(), {
+    path: ["BLIND_INDEX_KEY"],
+    message: "must differ from DATA_ENCRYPTION_KEY",
+  });
+
+export type ApiEnv = z.infer<typeof apiEnvSchema>;
 
 export function loadApiEnv(): ApiEnv {
   loadDotEnv();
-  return parseEnv(schema);
+  return parseEnv(apiEnvSchema);
 }

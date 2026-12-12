@@ -37,6 +37,12 @@ strings:
   - name: bot token inside a Telegram API URL (how grammY errors show it)
     input: "request to https://api.telegram.org/bot123456789:AAFakeFakeFakeFakeFakeFakeFakeFake12/deleteWebhook failed"
     expected: "request to https://api.telegram.org/bot[REDACTED:bot_token]/deleteWebhook failed"
+  - name: 256-bit hex key or full SHA-256 hash
+    input: "key 9f2c4e6a8b0d1f3e5a7c9e1b3d5f7a9c0e2f4a6b8d0c1e3f5a7b9d1e3f5a7c9e set"
+    expected: "key [REDACTED:hex_key] set"
+  - name: short hex ids stay (log hashes are 12 chars)
+    input: "fromHash 3fa9c2e1b7d4 dropped"
+    expected: "fromHash 3fa9c2e1b7d4 dropped"
   - name: amounts, dates and short numbers stay
     input: "spent 1,250.50 on 12 Dec 2026 at 6:05 pm, 3 items, order 4512"
     expected: "spent 1,250.50 on 12 Dec 2026 at 6:05 pm, 3 items, order 4512"
@@ -57,6 +63,9 @@ keys:
   - { key: Authorization, sensitive: true }
   - { key: phoneNumber, sensitive: true }
   - { key: account_number, sensitive: true }
+  - { key: DATA_ENCRYPTION_KEY, sensitive: true }
+  - { key: blindIndexKey, sensitive: true }
+  - { key: note_enc, sensitive: false }
   - { key: account_id, sensitive: false }
   - { key: amount_paise, sensitive: false }
   - { key: category, sensitive: false }

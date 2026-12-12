@@ -55,12 +55,19 @@ sensitive_keys:
     - mobile
     - email
     - aadhaar
+    - encryption_key
+    - encryptionkey
+    - index_key
+    - indexkey
 
 # Applied in order to every string value and to log messages.
 # Put specific patterns before general ones.
 patterns:
   - name: bot_token
     regex: "[0-9]{6,12}:[A-Za-z0-9_-]{30,}"
+  - name: hex_key
+    # 256-bit keys and full SHA-256 hashes (encryption keys, payee-name hashes).
+    regex: "(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])"
   - name: email
     regex: "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}"
   - name: upi_id
