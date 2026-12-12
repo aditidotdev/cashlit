@@ -1,0 +1,80 @@
+# Redaction rules for logs. Loaded by BOTH the TypeScript logger
+# (packages/shared/src/redact.ts) and the Python logger
+# (services/parser/src/paisa_parser/redaction.py).
+#
+# Rule: logs never contain raw SMS text, account numbers, UPI IDs or names.
+# Over-redacting is the safe failure. Every change here must keep
+# config/redaction.cases.yaml passing in both test suites.
+#
+# Regex syntax must work in both JavaScript and Python:
+#   - use [0-9], not \d (Python's \d also matches non-ASCII digits)
+#   - lookbehinds must be fixed-width
+#   - no named groups, no inline flags; use the optional `flags: i` field
+
+# {name} is replaced by the pattern name, or "key" for sensitive keys.
+replacement: "[REDACTED:{name}]"
+
+# Object keys whose values are always replaced, whatever they contain.
+# Compared case-insensitively against the key name.
+sensitive_keys:
+  # The whole key must match.
+  exact:
+    - text
+    - raw
+    - raw_text
+    - sms
+    - sms_text
+    - body
+    - message_text
+    - name
+    - first_name
+    - last_name
+    - full_name
+    - username
+    - display_name
+    - payee
+    - payee_name
+    - merchant
+    - vpa
+    - narration
+    - note
+    - pan
+    - account_number
+    - account_no
+    - acct_no
+    - card_number
+  # The key only has to contain one of these.
+  contains:
+    - token
+    - password
+    - secret
+    - authorization
+    - cookie
+    - upi
+    - phone
+    - mobile
+    - email
+    - aadhaar
+
+# Applied in order to every string value and to log messages.
+# Put specific patterns before general ones.
+patterns:
+  - name: bot_token
+    regex: "[0-9]{6,12}:[A-Za-z0-9_-]{30,}"
+  - name: email
+    regex: "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}"
+  - name: upi_id
+    regex: "[A-Za-z0-9._-]{2,256}@[A-Za-z]{2,64}"
+  - name: pan
+    regex: "(?<![A-Za-z0-9])[A-Z]{5}[0-9]{4}[A-Z](?![A-Za-z0-9])"
+  - name: id_number_12
+    # Aadhaar-like numbers and 12-digit UTR/RRN references.
+    regex: "(?<![0-9])[0-9]{4} ?[0-9]{4} ?[0-9]{4}(?![0-9])"
+  - name: phone
+    regex: "(?<![0-9])(?:\\+91[ -]?|0)?[6-9][0-9]{9}(?![0-9])"
+  - name: masked_account
+    # e.g. "A/c X1234", "XXXXXXX4321", "**5678"
+    regex: "(?<![A-Za-z0-9])[Xx*]+[0-9]{3,6}(?![0-9])"
+  - name: long_number
+    # Account, card and other long numbers.
+    regex: "(?<![0-9])[0-9]{9,19}(?![0-9])"

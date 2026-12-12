@@ -6,12 +6,12 @@ A self-hosted, single-user personal finance agent used through Telegram. It trac
 
 ## Layout
 
-| Path | What |
-|---|---|
-| `apps/bot/` | Telegram bot (grammY, long polling). Calls the API only. |
-| `apps/api/` | Backend API (Fastify, Drizzle, Postgres). |
+| Path               | What                                                                    |
+| ------------------ | ----------------------------------------------------------------------- |
+| `apps/bot/`        | Telegram bot (grammY, long polling). Calls the API only.                |
+| `apps/api/`        | Backend API (Fastify, Drizzle, Postgres).                               |
 | `packages/shared/` | Shared TypeScript: logger with redaction, env helpers, time formatting. |
-| `services/parser/` | Python: parsing and maths (from Stage 1). |
-| `config/` | Rules, thresholds and redaction patterns. |
-| `docs/` | Threat model and other docs. |
-| `DECISIONS.md` | Design decisions and their reasons. |
+| `services/parser/` | Python: parsing and maths (from Stage 1).                               |
+| `config/`          | Rules, thresholds and redaction patterns.                               |
+| `docs/`            | Threat model and other docs.                                            |
+| `DECISIONS.md`     | Design decisions and their reasons.                                     |

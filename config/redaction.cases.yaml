@@ -1,0 +1,87 @@
+# Shared test cases for log redaction. Run by BOTH:
+#   packages/shared/test/redact.test.ts       (vitest)
+#   services/parser/tests/test_redaction.py   (pytest)
+# All data here is fake.
+
+strings:
+  - name: UPI ID
+    input: "paid to ramesh.k@okaxis for tea"
+    expected: "paid to [REDACTED:upi_id] for tea"
+  - name: email beats UPI
+    input: "alerts sent to someone.fake@example.co.in today"
+    expected: "alerts sent to [REDACTED:email] today"
+  - name: masked account in SBI-style SMS
+    input: "Dear UPI user A/C X1234 debited by 250.0 on date 12Dec26 trf to SHOP Refno 434512345678. If not u? call 1800111109. -SBI"
+    expected: "Dear UPI user A/C [REDACTED:masked_account] debited by 250.0 on date 12Dec26 trf to SHOP Refno [REDACTED:id_number_12]. If not u? call [REDACTED:long_number]. -SBI"
+  - name: fully masked account with stars
+    input: "card **5678 used"
+    expected: "card [REDACTED:masked_account] used"
+  - name: Indian mobile with country code
+    input: "call +91 9876543210 now"
+    expected: "call [REDACTED:phone] now"
+  - name: Indian mobile bare
+    input: "from 9876543210"
+    expected: "from [REDACTED:phone]"
+  - name: Aadhaar-like with spaces
+    input: "id 1234 5678 9012 given"
+    expected: "id [REDACTED:id_number_12] given"
+  - name: PAN
+    input: "PAN ABCDE1234F on file"
+    expected: "PAN [REDACTED:pan] on file"
+  - name: long account number
+    input: "account 30012345678 linked"
+    expected: "account [REDACTED:long_number] linked"
+  - name: Telegram bot token
+    input: "token 123456789:AAFakeFakeFakeFakeFakeFakeFakeFake12 leaked"
+    expected: "token [REDACTED:bot_token] leaked"
+  - name: amounts, dates and short numbers stay
+    input: "spent 1,250.50 on 12 Dec 2026 at 6:05 pm, 3 items, order 4512"
+    expected: "spent 1,250.50 on 12 Dec 2026 at 6:05 pm, 3 items, order 4512"
+  - name: words containing X followed by digits are kept
+    input: "max1234 and Box500"
+    expected: "max1234 and Box500"
+  - name: empty string
+    input: ""
+    expected: ""
+
+keys:
+  - { key: text, sensitive: true }
+  - { key: SMS, sensitive: true }
+  - { key: name, sensitive: true }
+  - { key: payee, sensitive: true }
+  - { key: telegramBotToken, sensitive: true }
+  - { key: upi_handle, sensitive: true }
+  - { key: Authorization, sensitive: true }
+  - { key: phoneNumber, sensitive: true }
+  - { key: account_number, sensitive: true }
+  - { key: account_id, sensitive: false }
+  - { key: amount_paise, sensitive: false }
+  - { key: category, sensitive: false }
+  - { key: company, sensitive: false }
+  - { key: withdrawal, sensitive: false }
+  - { key: event, sensitive: false }
+
+objects:
+  - name: nested object with sensitive keys and values
+    input:
+      event: sms_received
+      amount_paise: 25000
+      sms: "A/C X1234 debited"
+      meta:
+        source: sms
+        payee: "RAMESH KUMAR"
+        detail: "to ramesh.k@okaxis"
+      tags: ["ok", "9876543210"]
+      confirmed: true
+      note_id: null
+    expected:
+      event: sms_received
+      amount_paise: 25000
+      sms: "[REDACTED:key]"
+      meta:
+        source: sms
+        payee: "[REDACTED:key]"
+        detail: "to [REDACTED:upi_id]"
+      tags: ["ok", "[REDACTED:phone]"]
+      confirmed: true
+      note_id: null

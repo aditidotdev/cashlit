@@ -30,7 +30,14 @@ services:
     # Used by BullMQ from Stage 3.
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}", "--appendonly", "yes"]
+    command:
+      [
+        "redis-server",
+        "--requirepass",
+        "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}",
+        "--appendonly",
+        "yes",
+      ]
     environment:
       REDISCLI_AUTH: ${REDIS_PASSWORD}
     ports:
