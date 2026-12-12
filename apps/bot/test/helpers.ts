@@ -88,6 +88,14 @@ export function fakeApi(over: Partial<ApiClient> = {}) {
       transaction: tx(),
     })),
     listCategories: vi.fn<ApiClient["listCategories"]>(async () => CATEGORIES),
+    getSummary: vi.fn<ApiClient["getSummary"]>(async (period) => ({
+      period,
+      firstDay: "2026-12-13",
+      lastDay: "2026-12-13",
+      debit: { totalPaise: 0, total: "₹0", count: 0, byCategory: [] },
+      credit: { totalPaise: 0, total: "₹0", count: 0, byCategory: [] },
+      count: 0,
+    })),
     ...(spied as Record<string, never>),
   };
 }

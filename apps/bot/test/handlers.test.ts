@@ -88,7 +88,7 @@ describe("quick log (text messages)", () => {
 
   it("does not quick-log unknown commands or stickers", async () => {
     const { bot, sent, api } = setup();
-    await bot.handleUpdate(message(OWNER, "/today"));
+    await bot.handleUpdate(message(OWNER, "/nope"));
     await bot.handleUpdate(sticker());
     expect(api.quickLog).not.toHaveBeenCalled();
     expect(text(sent[0]?.payload)).toContain("I don't know that command");

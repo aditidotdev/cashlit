@@ -1,5 +1,5 @@
 import { formatIST } from "@cashlit/shared";
-import type { ApiStatus, Transaction } from "./api-client";
+import type { ApiStatus, Summary, Transaction } from "./api-client";
 import type { EditField } from "./callback-data";
 
 /**
@@ -113,6 +113,9 @@ export const HELP_REPLY = [
   "got 5000 from papa → money in, from papa",
   "+200 refund → money in",
   "",
+  "Totals by category:",
+  "/today · /week (Monday to Sunday) · /month",
+  "",
   "Under each entry:",
   "↩️ Undo removes it from totals (Restore brings it back)",
   "✏️ Edit changes category, amount, method, note, date or in/out",
@@ -187,3 +190,76 @@ export const TOAST = {
   expired: "That button is no longer valid",
   apiDown: "Can't reach Cashlit right now ⚠️",
 } as const;
+
+// ---------------------------------------------------------------------------
+// Summaries (/today, /week, /month): categories and totals only, never notes
+// or payees, because Telegram keeps chat history on its servers.
+// ---------------------------------------------------------------------------
+
+/** "YYYY-MM-DD" is a calendar date, so format it in UTC to avoid any shift. */
+const calDay = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "UTC",
+  day: "numeric",
+  month: "short",
+});
+const calWeekday = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "UTC",
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+});
+const calMonth = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "UTC",
+  month: "long",
+  year: "numeric",
+});
+const asDate = (day: string) => new Date(`${day}T00:00:00Z`);
+
+/** "Today · Sun, 13 Dec" / "This week · 7–13 Dec" / "This week · 29 Dec – 4 Jan" / "December 2026". */
+export function periodTitle(s: Pick<Summary, "period" | "firstDay" | "lastDay">): string {
+  const first = asDate(s.firstDay);
+  const last = asDate(s.lastDay);
+  switch (s.period) {
+    case "today":
+      return `Today · ${calWeekday.format(first)}`;
+    case "week": {
+      const sameMonth = s.firstDay.slice(0, 7) === s.lastDay.slice(0, 7);
+      const range = sameMonth
+        ? `${first.getUTCDate()}–${calDay.format(last)}`
+        : `${calDay.format(first)} – ${calDay.format(last)}`;
+      return `This week · ${range}`;
+    }
+    case "month":
+      return calMonth.format(first);
+  }
+}
+
+const entries = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
+
+function sideLines(side: Summary["debit"]): string[] {
+  return side.byCategory.map((l) =>
+    l.category
+      ? `${l.category.emoji} ${l.category.name} — ${l.total}`
+      : `❔ No category — ${l.total}`,
+  );
+}
+
+export function summaryText(s: Summary): string {
+  const lines = [`📅 ${periodTitle(s)}`];
+  if (s.count === 0) return [...lines, "Nothing logged yet."].join("\n");
+
+  lines.push("", `💸 Spent ${s.debit.total} · ${entries(s.debit.count)}`, ...sideLines(s.debit));
+  if (s.credit.count > 0) {
+    lines.push(
+      "",
+      `💰 Received ${s.credit.total} · ${entries(s.credit.count)}`,
+      ...sideLines(s.credit),
+    );
+  }
+  if (s.debit.byCategory.some((l) => l.category === null)) {
+    lines.push("", "Tip: tap ✏️ Edit → 🏷️ Category under an entry to file it.");
+  }
+  return lines.join("\n");
+}
+
+export const SUMMARY_API_DOWN = "I can't reach Cashlit right now ⚠️ Try again in a minute.";

@@ -49,6 +49,31 @@ const oneSchema = z.object({ transaction: transactionSchema });
 const changedSchema = z.object({ changed: z.boolean(), transaction: transactionSchema });
 const categoriesSchema = z.object({ categories: z.array(categorySchema) });
 
+const summaryLineSchema = z.object({
+  category: z
+    .object({ id: z.number().int(), slug: z.string(), name: z.string(), emoji: z.string() })
+    .nullable(),
+  totalPaise: z.number().int(),
+  total: z.string(),
+  count: z.number().int(),
+});
+const summarySideSchema = z.object({
+  totalPaise: z.number().int(),
+  total: z.string(),
+  count: z.number().int(),
+  byCategory: z.array(summaryLineSchema),
+});
+const summarySchema = z.object({
+  period: z.enum(["today", "week", "month"]),
+  firstDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  lastDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  debit: summarySideSchema,
+  credit: summarySideSchema,
+  count: z.number().int(),
+});
+export type Summary = z.infer<typeof summarySchema>;
+export type SummaryPeriod = Summary["period"];
+
 export type QuickLogResult =
   | { kind: "saved"; created: boolean; needsCategory: boolean; transaction: Transaction }
   | { kind: "unparseable"; reason: string };
@@ -76,6 +101,7 @@ export interface ApiClient {
   deleteTransaction(id: string): Promise<{ changed: boolean; transaction: Transaction }>;
   restoreTransaction(id: string): Promise<{ changed: boolean; transaction: Transaction }>;
   listCategories(kind?: "expense" | "income"): Promise<Category[]>;
+  getSummary(period: SummaryPeriod): Promise<Summary>;
 }
 
 /** Any failure talking to the API. `code` is the API's error code (e.g. "not_found", "deleted"). */
@@ -202,5 +228,7 @@ export function createApiClient(opts: {
     listCategories: async (kind) =>
       (await request("GET", `/v1/categories${kind ? `?kind=${kind}` : ""}`, categoriesSchema))
         .categories,
+
+    getSummary: (period) => request("GET", `/v1/summary?period=${period}`, summarySchema),
   };
 }

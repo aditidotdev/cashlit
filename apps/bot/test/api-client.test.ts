@@ -154,3 +154,29 @@ describe("api client: ledger calls", () => {
     await expect(api.getTransaction(TXID)).rejects.toThrow("unexpected response");
   });
 });
+
+describe("api client: summary", () => {
+  it("fetches and validates a summary", async () => {
+    let url = "";
+    const body = {
+      period: "week",
+      firstDay: "2026-12-07",
+      lastDay: "2026-12-13",
+      startUtc: "2026-12-06T18:30:00.000Z",
+      endUtc: "2026-12-13T18:30:00.000Z",
+      debit: { totalPaise: 0, total: "₹0", count: 0, byCategory: [] },
+      credit: { totalPaise: 0, total: "₹0", count: 0, byCategory: [] },
+      count: 0,
+    };
+    const api = createApiClient({
+      baseUrl: "http://api",
+      token: "t",
+      fetchFn: (async (u: string) => {
+        url = u;
+        return new Response(JSON.stringify(body), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    expect((await api.getSummary("week")).firstDay).toBe("2026-12-07");
+    expect(url).toBe("http://api/v1/summary?period=week");
+  });
+});
