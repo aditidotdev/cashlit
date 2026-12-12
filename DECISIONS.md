@@ -62,3 +62,14 @@ One entry per non-obvious choice: what we decided, why, and what we gave up. New
 
 **Decision:** Pin Node 24 in `.nvmrc`; code stays compatible with Node ≥ 20.12 until the switch.
 **Why:** Node 20 reached end-of-life in April 2026 and gets no more security fixes.
+
+## D-011 · Vitest 4 while on Node 20 (Stage 0)
+
+**Decision:** Use Vitest 4 instead of the latest Vitest 5.
+**Why:** Vitest 5 needs Node ≥ 22, and its bundler needs Node ≥ 20.19. The laptop had Node 20.14 when Stage 0 was built. Vitest 4 runs on Node 24, so nothing blocks the upgrade.
+**Next:** After switching to Node 24, `npm install` normally (no `--legacy-peer-deps`); optionally move to Vitest 5.
+
+## D-012 · Redaction runs after serialization for req/res/err (Stage 0)
+
+**Decision:** The logger redacts message strings in a pino hook, plain objects in `formatters.log`, and `req`/`res`/`err` through minimal serializers whose output is redacted.
+**Why:** Redacting before serialization turned Fastify's request objects into `{}` (the first version did this). Minimal serializers also mean headers are never logged.

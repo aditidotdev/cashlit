@@ -15,3 +15,32 @@ A self-hosted, single-user personal finance agent used through Telegram. It trac
 | `config/`          | Rules, thresholds and redaction patterns.                               |
 | `docs/`            | Threat model and other docs.                                            |
 | `DECISIONS.md`     | Design decisions and their reasons.                                     |
+
+## Run it
+
+Needs Node 24 (`nvm use`), Docker, and [uv](https://docs.astral.sh/uv/) for the Python service.
+
+```bash
+cp .env.example .env          # fill in the values (see comments in the file)
+npm install
+docker compose up -d          # Postgres + Redis on 127.0.0.1
+npm run db:migrate
+npm run whoami                # once: prints your Telegram user ID for .env
+npm run dev                   # API + bot (long polling)
+```
+
+Then send `/start` to your bot.
+
+| Command                           | What                                                                                      |
+| --------------------------------- | ----------------------------------------------------------------------------------------- |
+| `npm test`                        | TypeScript tests (Vitest). The Postgres integration test runs when `DATABASE_URL` is set. |
+| `npm run test:py`                 | Python tests (pytest via uv)                                                              |
+| `npm run lint` / `npm run format` | Biome check / fix                                                                         |
+| `npm run typecheck`               | TypeScript type check                                                                     |
+| `npm run db:generate`             | Create a SQL migration from schema changes                                                |
+
+Logs are JSON. For readable output: `npm run dev:api | npx pino-pretty`.
+
+## Security
+
+See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). In short: nothing listens on a public interface, the bot answers only its owner, secrets live only in `.env`, and logs are redacted.
