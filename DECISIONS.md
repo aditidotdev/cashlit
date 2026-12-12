@@ -164,3 +164,22 @@ Input is validated with zod in the routes (limits from `config/ledger.yaml`; unk
 **Why:** Notes and payee names are the most private things the API handles. Fastify's default parse errors can quote the request body, and drizzle's query errors include the query parameters in their message, so either could have put a note or a payee hash into a response or a log. A fixed error vocabulary is also easier for the bot to turn into friendly messages.
 
 **Trade-off:** Debugging a 500 needs the code, constraint and stack instead of the full message. That has been enough so far, and reproducing on the test database gives the rest.
+
+## D-023 · Bot design: dumb client, Telegram message id as the idempotency key, in-memory edit state (Stage 1)
+
+**Decision:** The bot holds no business logic:
+
+- **Quick log:** it sends the raw text to `POST /v1/quick-log` with `clientRef = tg:<chat id>:<message id>`.
+- **Typed edit values:** a new amount or date goes to the API as `amountText` or `dateText` and is parsed there, with the same money and IST date code as quick log.
+- **Buttons:** they carry short codes (`u:<id>`, `cs:<id>:<category>`, …) under Telegram's 64-byte limit, and are decoded strictly. Anything malformed gets a "no longer valid" toast.
+- **Waiting for a typed value:** one in-memory slot with a 5-minute expiry; `/cancel` clears it.
+- **Message format:** plain text only (no Markdown or HTML).
+
+**Why:**
+
+- **Idempotency key:** Telegram can deliver the same update twice if the bot dies mid-handling. Its message id is a natural key: the API returns the existing entry instead of saving a duplicate, and the bot simply replies again.
+- **Parsing in the API:** the dashboard will need the same parsing, and two copies would drift apart.
+- **Edit state in memory:** losing it on restart is harmless (the next message is just a new quick log), so Redis isn't needed yet.
+- **Plain text:** nothing the user types can be misread as formatting or break a message.
+
+**Trade-off:** The payment-method buttons are listed in the bot (`messages.ts`) while the allowed methods live in `config/ledger.yaml`. The API rejects anything not in config, so a mismatch shows up as a clear error, not bad data.

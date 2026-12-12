@@ -240,6 +240,33 @@ describe("transaction by id", () => {
     );
   });
 
+  it("PATCH amountText is parsed by the API (₹1,250.50 → 125050 paise)", async () => {
+    const { app, repo } = setup();
+    await call(app, "PATCH", `/v1/transactions/${TX_ID}`, { amountText: "1,250.50" });
+    expect(repo.update).toHaveBeenCalledWith(TX_ID, { amountPaise: 125_050 }, "api");
+  });
+
+  it("PATCH dateText moves the entry to that IST date, keeping its time", async () => {
+    const { app, repo } = setup(); // the fake entry is at 13 Dec, 14:00 IST
+    await call(app, "PATCH", `/v1/transactions/${TX_ID}`, { dateText: "10/12" });
+    expect(repo.update).toHaveBeenCalledWith(
+      TX_ID,
+      { occurredAt: new Date("2026-12-10T08:30:00Z") },
+      "api",
+    );
+  });
+
+  it.each([
+    ["amountText", { amountText: "abc" }],
+    ["dateText", { dateText: "31/02" }],
+    ["amountText", { amountText: "300", amountPaise: 30_000 }],
+  ])("PATCH rejects a bad %s", async (field, body) => {
+    const { app, repo } = setup();
+    const res = await call(app, "PATCH", `/v1/transactions/${TX_ID}`, body);
+    expect([res.statusCode, res.json()]).toEqual([400, { error: "invalid", field }]);
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
   it("PATCH with nothing to change is a 400", async () => {
     const { app } = setup();
     expect((await call(app, "PATCH", `/v1/transactions/${TX_ID}`, {})).statusCode).toBe(400);

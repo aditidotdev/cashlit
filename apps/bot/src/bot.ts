@@ -1,8 +1,12 @@
 import { hashForLog, type Logger } from "@cashlit/shared";
-import { Bot } from "grammy";
+import { Bot, type BotConfig, type Context } from "grammy";
 import type { ApiClient } from "./api-client";
 import { ownerOnly } from "./auth";
-import { FALLBACK_REPLY, START_REPLY_API_DOWN, startReply } from "./messages";
+import { registerCallbacks } from "./handlers/callbacks";
+import { registerCommands } from "./handlers/commands";
+import { registerMessageHandlers } from "./handlers/messages";
+import type { HandlerDeps } from "./handlers/shared";
+import { PendingInput } from "./pending";
 
 export interface BotDeps {
   token: string;
@@ -10,10 +14,14 @@ export interface BotDeps {
   api: ApiClient;
   logger: Logger;
   hashKey: string;
+  /** Tests only: skip the getMe call and use fixed bot info. */
+  botInfo?: BotConfig<Context>["botInfo"];
+  /** Tests only: fixed clock. */
+  now?: () => Date;
 }
 
 export function createBot(deps: BotDeps): Bot {
-  const bot = new Bot(deps.token);
+  const bot = new Bot(deps.token, deps.botInfo ? { botInfo: deps.botInfo } : undefined);
   const log = deps.logger;
 
   // Must stay the FIRST middleware.
@@ -31,20 +39,17 @@ export function createBot(deps: BotDeps): Bot {
     }),
   );
 
-  bot.command("start", async (ctx) => {
-    try {
-      const status = await deps.api.getStatus();
-      await ctx.reply(startReply(status));
-      log.info({ event: "start_ok" }, "/start answered");
-    } catch (err) {
-      log.error({ event: "start_api_error", err }, "/start could not reach the API");
-      await ctx.reply(START_REPLY_API_DOWN);
-    }
-  });
+  const handlerDeps: HandlerDeps = {
+    api: deps.api,
+    logger: log,
+    pending: new PendingInput(deps.now ? () => (deps.now as () => Date)().getTime() : Date.now),
+    now: deps.now ?? (() => new Date()),
+  };
 
-  bot.on("message", async (ctx) => {
-    await ctx.reply(FALLBACK_REPLY);
-  });
+  // Order matters: commands, then buttons, then plain text (pending edit or quick log).
+  registerCommands(bot, handlerDeps);
+  registerCallbacks(bot, handlerDeps);
+  registerMessageHandlers(bot, handlerDeps);
 
   bot.catch((err) => {
     log.error({ event: "bot_error", err: err.error }, "unhandled bot error");

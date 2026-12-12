@@ -2,6 +2,7 @@ import { configureOutboundNetwork, createLogger } from "@cashlit/shared";
 import { createApiClient } from "./api-client";
 import { createBot } from "./bot";
 import { loadBotEnv } from "./env";
+import { COMMANDS } from "./handlers/commands";
 
 configureOutboundNetwork();
 const env = loadBotEnv();
@@ -34,7 +35,7 @@ process.on("unhandledRejection", fatal("unhandled_rejection"));
 try {
   // Long polling only (DECISIONS.md D-001): make sure no webhook is registered.
   await bot.api.deleteWebhook();
-  await bot.api.setMyCommands([{ command: "start", description: "Check that Cashlit is running" }]);
+  await bot.api.setMyCommands(COMMANDS);
   await bot.start({
     allowed_updates: ["message", "callback_query"],
     onStart: (info) =>

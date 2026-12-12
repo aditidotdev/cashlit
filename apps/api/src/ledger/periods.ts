@@ -137,12 +137,57 @@ export function periodBounds(
   };
 }
 
+/** Moves an instant to another calendar date, keeping its local time of day. */
+export function withLocalDate(instant: Date, date: LocalDate, timeZone: string): Date {
+  const msIntoDay =
+    instant.getTime() - startOfLocalDay(localDate(instant, timeZone), timeZone).getTime();
+  return new Date(startOfLocalDay(date, timeZone).getTime() + msIntoDay);
+}
+
 /**
  * The same local wall-clock time, `days` calendar days earlier
  * ("90 lunch yesterday" at 14:05 IST → yesterday 14:05 IST).
  */
 export function shiftLocalDays(now: Date, days: number, timeZone: string): Date {
-  const msIntoDay = now.getTime() - startOfLocalDay(localDate(now, timeZone), timeZone).getTime();
-  const target = addDays(localDate(now, timeZone), -days);
-  return new Date(startOfLocalDay(target, timeZone).getTime() + msIntoDay);
+  return withLocalDate(now, addDays(localDate(now, timeZone), -days), timeZone);
+}
+
+function isRealDate(d: LocalDate): boolean {
+  const t = new Date(Date.UTC(d.year, d.month - 1, d.day));
+  return (
+    t.getUTCFullYear() === d.year && t.getUTCMonth() === d.month - 1 && t.getUTCDate() === d.day
+  );
+}
+
+const DAY_MONTH = /^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2}|\d{4}))?$/;
+
+/**
+ * A date typed in chat → a calendar date. Accepts date words from config
+ * ("today", "yesterday", "kal") and day-first dates: "10/12", "10-12-2026", "10.12.26".
+ * Without a year it means the most recent such date (in January, "28/12" is last December).
+ */
+export function parseDateText(
+  text: string,
+  now: Date,
+  timeZone: string,
+  dateWords: Record<string, number>,
+): LocalDate | null {
+  const t = text.trim().toLowerCase();
+  const today = localDate(now, timeZone);
+  const back = dateWords[t];
+  if (back !== undefined) return addDays(today, -back);
+
+  const m = DAY_MONTH.exec(t);
+  if (!m) return null;
+  const day = Number(m[1]);
+  const month = Number(m[2]);
+  if (m[3] !== undefined) {
+    const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+    const d = { year, month, day };
+    return isRealDate(d) ? d : null;
+  }
+  const thisYear = { year: today.year, month, day };
+  const isFuture = isoDay(thisYear) > isoDay(today);
+  const d = isFuture ? { ...thisYear, year: today.year - 1 } : thisYear;
+  return isRealDate(d) ? d : null;
 }

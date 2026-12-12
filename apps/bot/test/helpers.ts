@@ -1,0 +1,213 @@
+import { Writable } from "node:stream";
+import { createLogger } from "@cashlit/shared";
+import type { Bot } from "grammy";
+import type { Update } from "grammy/types";
+import { vi } from "vitest";
+import type { ApiClient, Category, Transaction } from "../src/api-client";
+import { createBot } from "../src/bot";
+
+export const OWNER = 111111111;
+export const STRANGER = 222222222;
+export const TOKEN = "123456789:AAFakeFakeFakeFakeFakeFakeFakeFake12";
+export const NOW = new Date("2026-12-13T08:30:00Z"); // Sun 13 Dec 2026, 14:00 IST
+export const TX = "0b6c5a3e-6f1d-4c1e-9a43-1f2d3c4b5a69";
+
+export const botInfo = {
+  id: 999,
+  is_bot: true,
+  first_name: "Cashlit",
+  username: "cashlit_test_bot",
+  can_join_groups: false,
+  can_read_all_group_messages: false,
+  supports_inline_queries: false,
+  can_connect_to_business: false,
+  has_main_web_app: false,
+} as Bot["botInfo"];
+
+export const CATEGORIES: Category[] = [
+  { id: 1, slug: "food", name: "Food", emoji: "🍽️", kind: "expense", parentId: null },
+  {
+    id: 8,
+    slug: "personal_care",
+    name: "Personal care",
+    emoji: "💇",
+    kind: "expense",
+    parentId: null,
+  },
+  { id: 16, slug: "chai_snacks", name: "Chai & snacks", emoji: "🍵", kind: "expense", parentId: 1 },
+  { id: 17, slug: "groceries", name: "Groceries", emoji: "🛒", kind: "expense", parentId: 1 },
+];
+
+export function tx(over: Partial<Transaction> = {}): Transaction {
+  return {
+    id: TX,
+    amountPaise: 25_000,
+    amount: "₹250",
+    direction: "debit",
+    occurredAt: NOW.toISOString(),
+    paymentMethod: "upi",
+    account: { slug: "sbi_savings", label: "SBI savings" },
+    category: CATEGORIES[2] as Category,
+    payeeName: null,
+    note: "chai",
+    status: "confirmed",
+    deleted: false,
+    ...over,
+  };
+}
+
+/** An ApiClient whose methods are vi.fn() with happy-path defaults; overrides are spied too. */
+export function fakeApi(over: Partial<ApiClient> = {}) {
+  const spied = Object.fromEntries(
+    Object.entries(over).map(([k, fn]) => [k, vi.isMockFunction(fn) ? fn : vi.fn(fn)]),
+  ) as Partial<ApiClient>;
+  return {
+    getStatus: vi.fn<ApiClient["getStatus"]>(async () => ({
+      status: "ok",
+      db: "ok",
+      schemaVersion: "2",
+      dbTimeUtc: "2026-12-12T12:35:00.000Z",
+    })),
+    quickLog: vi.fn<ApiClient["quickLog"]>(async () => ({
+      kind: "saved",
+      created: true,
+      needsCategory: false,
+      transaction: tx(),
+    })),
+    getTransaction: vi.fn<ApiClient["getTransaction"]>(async () => tx()),
+    updateTransaction: vi.fn<ApiClient["updateTransaction"]>(async () => ({
+      kind: "updated",
+      transaction: tx(),
+    })),
+    deleteTransaction: vi.fn<ApiClient["deleteTransaction"]>(async () => ({
+      changed: true,
+      transaction: tx({ deleted: true }),
+    })),
+    restoreTransaction: vi.fn<ApiClient["restoreTransaction"]>(async () => ({
+      changed: true,
+      transaction: tx(),
+    })),
+    listCategories: vi.fn<ApiClient["listCategories"]>(async () => CATEGORIES),
+    ...(spied as Record<string, never>),
+  };
+}
+
+export interface Sent {
+  method: string;
+  payload: Record<string, unknown>;
+}
+
+/** A real bot with a fake API client; every outgoing Telegram call is captured, none sent. */
+export function setup(api: ApiClient = fakeApi(), clock: { now: Date } = { now: NOW }) {
+  const logs: Record<string, unknown>[] = [];
+  const logger = createLogger("test", {
+    destination: new Writable({
+      write(chunk, _e, cb) {
+        for (const l of chunk.toString().split("\n").filter(Boolean)) logs.push(JSON.parse(l));
+        cb();
+      },
+    }),
+  });
+  const bot = createBot({
+    token: TOKEN,
+    ownerId: OWNER,
+    api,
+    logger,
+    hashKey: "k".repeat(32),
+    botInfo,
+    now: () => clock.now,
+  });
+  const sent: Sent[] = [];
+  bot.api.config.use(async (_prev, method, payload) => {
+    sent.push({ method, payload: payload as Record<string, unknown> });
+    return { ok: true, result: true } as never;
+  });
+  return { bot, sent, logs, api };
+}
+
+let nextId = 1000;
+
+export function message(fromId: number | undefined, text: string, chatType = "private"): Update {
+  const chatId = chatType === "private" ? (fromId ?? 1) : -100123;
+  const id = nextId++;
+  return {
+    update_id: id,
+    message: {
+      message_id: id,
+      date: 1_765_000_000,
+      chat:
+        chatType === "private"
+          ? { id: chatId, type: "private", first_name: "X" }
+          : ({ id: chatId, type: chatType, title: "Group" } as never),
+      ...(fromId === undefined
+        ? {}
+        : { from: { id: fromId, is_bot: false, first_name: "Someone" } }),
+      text,
+      ...(text.startsWith("/")
+        ? {
+            entities: [
+              { type: "bot_command", offset: 0, length: (text.split(" ")[0] ?? text).length },
+            ],
+          }
+        : {}),
+    },
+  } as Update;
+}
+
+/** A sticker (non-text) message from the owner. */
+export function sticker(): Update {
+  const id = nextId++;
+  return {
+    update_id: id,
+    message: {
+      message_id: id,
+      date: 1_765_000_000,
+      chat: { id: OWNER, type: "private", first_name: "X" },
+      from: { id: OWNER, is_bot: false, first_name: "Someone" },
+      sticker: {
+        file_id: "f",
+        file_unique_id: "u",
+        type: "regular",
+        width: 1,
+        height: 1,
+        is_animated: false,
+        is_video: false,
+      },
+    },
+  } as Update;
+}
+
+/** A button press on bot message `messageId`. */
+export function press(data: string, fromId = OWNER, messageId = 500): Update {
+  const id = nextId++;
+  return {
+    update_id: id,
+    callback_query: {
+      id: String(id),
+      chat_instance: "ci",
+      from: { id: fromId, is_bot: false, first_name: "Someone" },
+      data,
+      message: {
+        message_id: messageId,
+        date: 1_765_000_000,
+        chat: { id: fromId, type: "private", first_name: "X" },
+        from: { id: 999, is_bot: true, first_name: "Cashlit" },
+        text: "old text",
+      },
+    },
+  } as Update;
+}
+
+/** Button labels of an inline keyboard in a captured payload, row by row. */
+export function buttons(payload: Record<string, unknown>): string[][] {
+  const markup = payload.reply_markup as { inline_keyboard?: { text: string }[][] } | undefined;
+  return (markup?.inline_keyboard ?? []).map((row) => row.map((b) => b.text));
+}
+
+/** Callback data of every button, flattened. */
+export function buttonData(payload: Record<string, unknown>): string[] {
+  const markup = payload.reply_markup as
+    | { inline_keyboard?: { callback_data: string }[][] }
+    | undefined;
+  return (markup?.inline_keyboard ?? []).flat().map((b) => b.callback_data);
+}

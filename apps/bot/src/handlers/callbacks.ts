@@ -1,0 +1,164 @@
+import type { Bot, Context } from "grammy";
+import { ApiError, type Transaction, type TransactionPatch } from "../api-client";
+import { type Action, decode } from "../callback-data";
+import {
+  categoryKeyboard,
+  childCategoryKeyboard,
+  editKeyboard,
+  methodKeyboard,
+} from "../keyboards";
+import { editPrompt, invalidInputReply, TOAST, transactionText } from "../messages";
+import { categoryKindFor, editInPlace, type HandlerDeps, showTransaction } from "./shared";
+
+/**
+ * Inline-button presses. Every press is answered exactly once (a short toast or
+ * nothing), and the message the button sits on is edited in place.
+ */
+export function registerCallbacks(bot: Bot, deps: HandlerDeps): void {
+  bot.on("callback_query:data", async (ctx) => {
+    const action = decode(ctx.callbackQuery.data);
+    if (!action) {
+      await ctx.answerCallbackQuery({ text: TOAST.expired });
+      return;
+    }
+    let toast: string | undefined;
+    try {
+      toast = await handle(ctx, action, deps);
+    } catch (err) {
+      toast = await toastForError(ctx, err, action, deps);
+    }
+    await ctx.answerCallbackQuery(toast ? { text: toast } : undefined);
+  });
+}
+
+async function toastForError(
+  ctx: Context,
+  err: unknown,
+  action: Action,
+  deps: HandlerDeps,
+): Promise<string> {
+  if (err instanceof ApiError && err.code === "not_found") return TOAST.gone;
+  if (err instanceof ApiError && err.code === "deleted") {
+    // Show the entry as undone so its [Restore] button is right there.
+    try {
+      await showTransaction(ctx, await deps.api.getTransaction(action.txId), deps);
+    } catch {
+      // the toast still explains it
+    }
+    return TOAST.undoneFirst;
+  }
+  deps.logger.error({ event: "callback_error", action: action.type, err }, "button failed");
+  return TOAST.apiDown;
+}
+
+/** Runs one action; returns the toast to show, if any. */
+async function handle(
+  ctx: Context,
+  action: Action,
+  deps: HandlerDeps,
+): Promise<string | undefined> {
+  const { api } = deps;
+  deps.logger.info({ event: "callback", action: action.type }, "button pressed");
+
+  /** Loads the entry; if it's undone, shows it as undone and returns null. */
+  const loadActive = async (): Promise<Transaction | null> => {
+    const t = await api.getTransaction(action.txId);
+    if (!t.deleted) return t;
+    await showTransaction(ctx, t, deps);
+    return null;
+  };
+
+  /** Saves a change from a button; shows the result or why it was refused. */
+  const save = async (patch: TransactionPatch): Promise<string> => {
+    const result = await api.updateTransaction(action.txId, patch);
+    if (result.kind === "invalid") return invalidInputReply(result.field);
+    await showTransaction(ctx, result.transaction, deps);
+    return TOAST.updated;
+  };
+
+  switch (action.type) {
+    case "undo": {
+      const r = await api.deleteTransaction(action.txId);
+      await showTransaction(ctx, r.transaction, deps);
+      return r.changed ? TOAST.undone : TOAST.alreadyUndone;
+    }
+
+    case "restore": {
+      const r = await api.restoreTransaction(action.txId);
+      await showTransaction(ctx, r.transaction, deps);
+      return r.changed ? TOAST.restored : TOAST.alreadyRestored;
+    }
+
+    case "edit": {
+      const t = await loadActive();
+      if (!t) return TOAST.undoneFirst;
+      await editInPlace(ctx, transactionText(t, deps.now()), editKeyboard(t.id));
+      return undefined;
+    }
+
+    case "done": {
+      await showTransaction(ctx, await api.getTransaction(action.txId), deps);
+      return undefined;
+    }
+
+    case "pickCategory": {
+      const t = await loadActive();
+      if (!t) return TOAST.undoneFirst;
+      const categories = await api.listCategories(categoryKindFor(t));
+      await editInPlace(
+        ctx,
+        `${transactionText(t, deps.now())}\n\nPick a category:`,
+        categoryKeyboard(t.id, categories),
+      );
+      return undefined;
+    }
+
+    case "pickChild": {
+      const t = await loadActive();
+      if (!t) return TOAST.undoneFirst;
+      const categories = await api.listCategories(categoryKindFor(t));
+      const parent = categories.find((c) => c.id === action.parentId && c.parentId === null);
+      if (!parent) return TOAST.expired;
+      await editInPlace(
+        ctx,
+        `${transactionText(t, deps.now())}\n\nPick a category:`,
+        childCategoryKeyboard(t.id, parent, categories),
+      );
+      return undefined;
+    }
+
+    case "setCategory":
+      return save({ categoryId: action.categoryId });
+
+    case "setMethod":
+      return save({ paymentMethod: action.method });
+
+    case "editField": {
+      const t = await loadActive();
+      if (!t) return TOAST.undoneFirst;
+      switch (action.field) {
+        case "dir":
+          return save({ direction: t.direction === "debit" ? "credit" : "debit" });
+        case "method":
+          await editInPlace(
+            ctx,
+            transactionText(t, deps.now()),
+            methodKeyboard(t.id, t.paymentMethod),
+          );
+          return undefined;
+        default: {
+          const message = ctx.callbackQuery?.message;
+          if (!message) return TOAST.expired;
+          deps.pending.set({
+            kind: action.field,
+            txId: t.id,
+            chatId: message.chat.id,
+            messageId: message.message_id,
+          });
+          await ctx.reply(editPrompt(action.field));
+          return undefined;
+        }
+      }
+    }
+  }
+}

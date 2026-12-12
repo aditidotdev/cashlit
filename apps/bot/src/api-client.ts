@@ -1,22 +1,89 @@
 import { z } from "zod";
 
+// ---------------------------------------------------------------------------
+// Response shapes (checked with zod: the bot trusts nothing it receives)
+// ---------------------------------------------------------------------------
+
 const statusSchema = z.object({
   status: z.literal("ok"),
   db: z.literal("ok"),
   schemaVersion: z.string().nullable(),
   dbTimeUtc: z.string(),
 });
-
 export type ApiStatus = z.infer<typeof statusSchema>;
+
+const categorySchema = z.object({
+  id: z.number().int(),
+  slug: z.string(),
+  name: z.string(),
+  emoji: z.string(),
+  kind: z.enum(["expense", "income"]),
+  parentId: z.number().int().nullable(),
+});
+export type Category = z.infer<typeof categorySchema>;
+
+const transactionSchema = z.object({
+  id: z.string(),
+  amountPaise: z.number().int(),
+  amount: z.string(),
+  direction: z.enum(["debit", "credit"]),
+  occurredAt: z.string(),
+  paymentMethod: z.string(),
+  account: z.object({ slug: z.string(), label: z.string() }),
+  category: categorySchema.nullable(),
+  payeeName: z.string().nullable(),
+  note: z.string().nullable(),
+  status: z.enum(["confirmed", "unconfirmed"]),
+  deleted: z.boolean(),
+});
+export type Transaction = z.infer<typeof transactionSchema>;
+
+const savedSchema = z.object({
+  created: z.boolean(),
+  needsCategory: z.boolean(),
+  transaction: transactionSchema,
+});
+const unparseableSchema = z.object({ error: z.literal("unparseable"), reason: z.string() });
+const errorBodySchema = z.object({ error: z.string(), field: z.string().optional() });
+const oneSchema = z.object({ transaction: transactionSchema });
+const changedSchema = z.object({ changed: z.boolean(), transaction: transactionSchema });
+const categoriesSchema = z.object({ categories: z.array(categorySchema) });
+
+export type QuickLogResult =
+  | { kind: "saved"; created: boolean; needsCategory: boolean; transaction: Transaction }
+  | { kind: "unparseable"; reason: string };
+
+export interface TransactionPatch {
+  direction?: "debit" | "credit";
+  paymentMethod?: string;
+  categoryId?: number | null;
+  note?: string | null;
+  /** Parsed by the API, e.g. "1,250.50". */
+  amountText?: string;
+  /** Parsed by the API, e.g. "10/12" or "yesterday". */
+  dateText?: string;
+}
+
+export type UpdateResult =
+  | { kind: "updated"; transaction: Transaction }
+  | { kind: "invalid"; field: string };
 
 export interface ApiClient {
   getStatus(): Promise<ApiStatus>;
+  quickLog(text: string, clientRef: string): Promise<QuickLogResult>;
+  getTransaction(id: string): Promise<Transaction>;
+  updateTransaction(id: string, patch: TransactionPatch): Promise<UpdateResult>;
+  deleteTransaction(id: string): Promise<{ changed: boolean; transaction: Transaction }>;
+  restoreTransaction(id: string): Promise<{ changed: boolean; transaction: Transaction }>;
+  listCategories(kind?: "expense" | "income"): Promise<Category[]>;
 }
 
+/** Any failure talking to the API. `code` is the API's error code (e.g. "not_found", "deleted"). */
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly statusCode?: number,
+    readonly code?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -33,23 +100,107 @@ export function createApiClient(opts: {
   const fetchFn = opts.fetchFn ?? fetch;
   const base = opts.baseUrl.replace(/\/+$/, "");
 
-  async function get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
+  /** Sends a request; returns status and parsed JSON. Never includes the body in errors. */
+  async function send(
+    method: "GET" | "POST" | "PATCH" | "DELETE",
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; json: unknown }> {
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${opts.token}`,
+      accept: "application/json",
+      "x-cashlit-actor": "bot",
+    };
+    // Only send content-type with a body: Fastify rejects an empty JSON body.
+    if (body !== undefined) headers["content-type"] = "application/json";
     let res: Response;
     try {
       res = await fetchFn(`${base}${path}`, {
-        headers: { authorization: `Bearer ${opts.token}`, accept: "application/json" },
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(opts.timeoutMs ?? 5000),
       });
     } catch (err) {
       throw new ApiError(`API unreachable: ${(err as Error).name}`);
     }
-    if (!res.ok) throw new ApiError(`API returned ${res.status}`, res.status);
-    const parsed = schema.safeParse(await res.json());
-    if (!parsed.success) throw new ApiError("API returned an unexpected response");
+    let json: unknown = null;
+    try {
+      json = await res.json();
+    } catch {
+      // fall through with null; the caller's schema check will fail
+    }
+    return { status: res.status, json };
+  }
+
+  /** Expects a 2xx matching `schema`; anything else becomes an ApiError with the API's code. */
+  async function request<T>(
+    method: "GET" | "POST" | "PATCH" | "DELETE",
+    path: string,
+    schema: z.ZodType<T>,
+    body?: unknown,
+  ): Promise<T> {
+    const { status, json } = await send(method, path, body);
+    if (status < 200 || status >= 300) {
+      const err = errorBodySchema.safeParse(json);
+      throw new ApiError(
+        `API returned ${status}`,
+        status,
+        err.success ? err.data.error : undefined,
+      );
+    }
+    const parsed = schema.safeParse(json);
+    if (!parsed.success) throw new ApiError("API returned an unexpected response", status);
     return parsed.data;
   }
 
+  const txPath = (id: string) => `/v1/transactions/${encodeURIComponent(id)}`;
+
   return {
-    getStatus: () => get("/v1/status", statusSchema),
+    getStatus: () => request("GET", "/v1/status", statusSchema),
+
+    async quickLog(text, clientRef) {
+      const { status, json } = await send("POST", "/v1/quick-log", { text, clientRef });
+      if (status === 422) {
+        const p = unparseableSchema.safeParse(json);
+        if (p.success) return { kind: "unparseable", reason: p.data.reason };
+      }
+      if (status === 200 || status === 201) {
+        const p = savedSchema.safeParse(json);
+        if (p.success) return { kind: "saved", ...p.data };
+      }
+      const err = errorBodySchema.safeParse(json);
+      throw new ApiError(
+        `API returned ${status}`,
+        status,
+        err.success ? err.data.error : undefined,
+      );
+    },
+
+    getTransaction: async (id) => (await request("GET", txPath(id), oneSchema)).transaction,
+
+    async updateTransaction(id, patch) {
+      const { status, json } = await send("PATCH", txPath(id), patch);
+      if (status === 200) {
+        const p = oneSchema.safeParse(json);
+        if (p.success) return { kind: "updated", transaction: p.data.transaction };
+      }
+      const err = errorBodySchema.safeParse(json);
+      if (status === 400 && err.success && err.data.error === "invalid") {
+        return { kind: "invalid", field: err.data.field ?? "body" };
+      }
+      throw new ApiError(
+        `API returned ${status}`,
+        status,
+        err.success ? err.data.error : undefined,
+      );
+    },
+
+    deleteTransaction: (id) => request("DELETE", txPath(id), changedSchema),
+    restoreTransaction: (id) => request("POST", `${txPath(id)}/restore`, changedSchema),
+
+    listCategories: async (kind) =>
+      (await request("GET", `/v1/categories${kind ? `?kind=${kind}` : ""}`, categoriesSchema))
+        .categories,
   };
 }

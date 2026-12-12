@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { AppConfig } from "../config";
-import { formatPaise } from "../ledger/money";
-import { PERIODS, periodBounds } from "../ledger/periods";
+import { formatPaise, parseAmountToPaise } from "../ledger/money";
+import { PERIODS, parseDateText, periodBounds, withLocalDate } from "../ledger/periods";
 import type { QuickLogParser } from "../ledger/quicklog";
 import type { LedgerRepo, Summary, SummarySide, TransactionView } from "../ledger/repo";
-import { type App, actorOf, idParams, parse } from "./http";
+import { type App, actorOf, idParams, parse, ValidationError } from "./http";
 
 export interface LedgerRouteDeps {
   repo: LedgerRepo;
@@ -110,8 +110,17 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
       categoryId: categoryId.nullable().optional(),
       payeeName: payeeName.nullable().optional(),
       note: note.nullable().optional(),
+      // Typed in chat and parsed here, so every interface reads amounts and dates the same way.
+      amountText: z.string().max(24).optional(),
+      dateText: z.string().max(20).optional(),
     })
-    .refine((p) => Object.keys(p).length > 0);
+    .refine((p) => Object.keys(p).length > 0)
+    .refine((p) => !(p.amountText !== undefined && p.amountPaise !== undefined), {
+      path: ["amountText"],
+    })
+    .refine((p) => !(p.dateText !== undefined && p.occurredAt !== undefined), {
+      path: ["dateText"],
+    });
 
   const listQuery = z.strictObject({
     from: occurredAt.optional(),
@@ -186,10 +195,24 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
     return { transaction: transactionDto(t) };
   });
 
-  app.patch("/v1/transactions/:id", async (req) => {
+  app.patch("/v1/transactions/:id", async (req, reply) => {
     const { id } = parse(idParams, req.params, "id");
-    const patch = parse(patchBody, req.body);
-    return { transaction: transactionDto(await repo.update(id, patch, actorOf(req))) };
+    const { amountText, dateText, ...patch } = parse(patchBody, req.body);
+    const actor = actorOf(req);
+    if (amountText !== undefined) {
+      const paise = parseAmountToPaise(amountText);
+      if (paise === null) throw new ValidationError("amountText");
+      patch.amountPaise = paise;
+    }
+    if (dateText !== undefined) {
+      const tz = config.ledger.display_timezone;
+      const date = parseDateText(dateText, now(), tz, config.quicklog.date_words);
+      if (date === null) throw new ValidationError("dateText");
+      const current = await repo.get(id);
+      if (!current) return reply.code(404).send({ error: "not_found" });
+      patch.occurredAt = withLocalDate(current.occurredAt, date, tz); // keep the time of day
+    }
+    return { transaction: transactionDto(await repo.update(id, patch, actor)) };
   });
 
   app.delete("/v1/transactions/:id", async (req) => {
