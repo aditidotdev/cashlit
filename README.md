@@ -33,11 +33,17 @@ Then send `/start` to your bot.
 
 | Command                           | What                                                                                      |
 | --------------------------------- | ----------------------------------------------------------------------------------------- |
-| `npm test`                        | TypeScript tests (Vitest). The Postgres integration test runs when `DATABASE_URL` is set. |
+| `npm test`                        | TypeScript tests (Vitest). Postgres integration tests run when `TEST_DATABASE_URL` is set (see below). |
 | `npm run test:py`                 | Python tests (pytest via uv)                                                              |
 | `npm run lint` / `npm run format` | Biome check / fix                                                                         |
 | `npm run typecheck`               | TypeScript type check                                                                     |
 | `npm run db:generate`             | Create a SQL migration from schema changes                                                |
+
+**Test database.** Integration tests never touch the real ledger. They use `cashlit_test`, and refuse to run against a database whose name doesn't end in `_test`. Create it once, then set `TEST_DATABASE_URL` in `.env`:
+
+```bash
+docker compose exec postgres sh -c 'createdb -U "$POSTGRES_USER" cashlit_test'
+```
 
 Logs are JSON. For readable output: `npm run dev:api | npx pino-pretty`.
 

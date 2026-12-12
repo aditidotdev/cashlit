@@ -102,3 +102,15 @@ One entry per non-obvious choice: what we decided, why, and what we gave up. New
 **Decision:** Payee names are encrypted like notes. To find "the same payee" without decrypting every row, each payee also stores `name_hash`: HMAC-SHA256 of the normalised name (NFKC, trimmed, lower-case, single spaces) under a separate `BLIND_INDEX_KEY`, with a domain prefix (`payee_name:v1:`).
 **Why:** Payee memory (Stage 3) needs an exact-match lookup. A plain SHA-256 of a short name like "papa" can be reversed by guessing; a keyed HMAC can't be computed without the key. A separate key means leaking the index key doesn't reveal the data key, and the reverse.
 **Trade-off:** Only exact matches after normalisation ("Papa" = "papa ", but "Papa ji" ≠ "papa"). Fuzzy matching would need decryption in code, which is fine at single-user scale if ever needed.
+
+## D-018 · Database triggers block hard deletes; the audit log is append-only (Stage 1)
+
+**Decision:** Migration `0003_append_only_guards` adds `BEFORE DELETE` triggers on `transactions`, `payees`, `categories` and `accounts`, and a `BEFORE UPDATE OR DELETE` trigger on `audit_log`. Each raises `restrict_violation`. `TRUNCATE` is still allowed, used only by the laptop-only purge script and by tests on the `*_test` database.
+**Why:** "Never hard-delete financial records" was only a code convention. Now a bug, a careless `psql` session or a future interface can't silently delete history or rewrite the audit trail. The database refuses, loudly. Categories and accounts removed from config are archived (`archived_at`) for the same reason, since old transactions still point at them.
+**Trade-off:** Fixing a genuinely wrong row means a soft delete plus a new row, never an edit of history. A real wipe needs TRUNCATE (or dropping the triggers) on purpose.
+
+## D-019 · Reference data synced from config at API start-up; separate test database (Stage 1)
+
+**Decision:** At start-up the API loads `config/*.yaml` and upserts categories and accounts by slug in one transaction. It touches only rows that changed, archives slugs that are gone, and restores ones that come back. Integration tests use a separate `cashlit_test` database (`TEST_DATABASE_URL`); the test helper refuses any database whose name doesn't end in `_test`, and integration test files run one at a time.
+**Why:** Config is the single source of truth for categories ("rules live in config, not code"), and a slug keeps its id across renames, so old transactions and Telegram buttons stay valid. A separate test database means tests that truncate tables can never touch the real ledger.
+**Trade-off:** A bad config file stops the API at start-up. That's intended: it fails with a message naming the file and field.

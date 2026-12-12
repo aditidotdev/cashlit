@@ -15,6 +15,20 @@
       "when": 1797069940284,
       "tag": "0001_seed_schema_version",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797104263285,
+      "tag": "0002_ledger_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797104269156,
+      "tag": "0003_append_only_guards",
+      "breakpoints": true
     }
   ]
 }

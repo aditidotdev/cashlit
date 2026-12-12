@@ -1,12 +1,25 @@
 import { createLogger } from "@cashlit/shared";
 import { buildApp } from "./app";
+import { loadAppConfig } from "./config";
 import { createDb } from "./db/client";
 import { loadApiEnv } from "./env";
+import { syncReferenceData } from "./ledger/sync";
 import { createStatusRepo } from "./status";
 
 const env = loadApiEnv();
 const logger = createLogger("api", { level: env.LOG_LEVEL });
+// A bad config file stops the API here, with a message naming the file and field.
+const config = loadAppConfig();
 const { db, close } = createDb(env.DATABASE_URL);
+
+try {
+  const synced = await syncReferenceData(db, config);
+  logger.info({ event: "reference_data_synced", ...synced }, "categories and accounts synced");
+} catch (err) {
+  logger.error({ event: "reference_sync_failed", err }, "could not sync categories/accounts");
+  await close();
+  process.exit(1);
+}
 
 const app = buildApp({
   logger,
