@@ -1,4 +1,4 @@
-import { createLogger } from "@paisa/shared";
+import { createLogger } from "@cashlit/shared";
 import { buildApp } from "./app";
 import { createDb } from "./db/client";
 import { loadApiEnv } from "./env";

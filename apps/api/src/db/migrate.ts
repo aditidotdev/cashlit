@@ -1,6 +1,6 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createLogger, loadDotEnv, parseEnv } from "@paisa/shared";
+import { createLogger, loadDotEnv, parseEnv } from "@cashlit/shared";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { z } from "zod";
 import { createDb } from "./client";

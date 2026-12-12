@@ -1,7 +1,7 @@
 [project]
-name = "paisa-parser"
+name = "cashlit-parser"
 version = "0.0.0"
-description = "Paisa Buddy parsing and maths service (Python)."
+description = "Cashlit parsing and maths service (Python)."
 requires-python = ">=3.12"
 dependencies = [
   "pyyaml>=6.0",
@@ -18,7 +18,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/paisa_parser"]
+packages = ["src/cashlit_parser"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

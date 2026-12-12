@@ -1,6 +1,6 @@
 from pathlib import Path
 
-# services/parser/src/paisa_parser/paths.py -> repo root is four levels up.
+# services/parser/src/cashlit_parser/paths.py -> repo root is four levels up.
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 

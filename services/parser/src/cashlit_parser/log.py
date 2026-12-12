@@ -37,7 +37,7 @@ class RedactingJsonFormatter(logging.Formatter):
 
 
 def get_logger(service: str, level: str = "INFO") -> logging.Logger:
-    logger = logging.getLogger(f"paisa.{service}")
+    logger = logging.getLogger(f"cashlit.{service}")
     if not logger.handlers:
         handler = logging.StreamHandler(sys.stdout)
         handler.setFormatter(RedactingJsonFormatter(service))

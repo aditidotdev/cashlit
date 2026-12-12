@@ -5,7 +5,7 @@ import { configPath } from "./paths";
 
 /**
  * Log redaction driven by config/redaction.yaml.
- * The Python twin is services/parser/src/paisa_parser/redaction.py; both
+ * The Python twin is services/parser/src/cashlit_parser/redaction.py; both
  * must pass config/redaction.cases.yaml.
  */
 

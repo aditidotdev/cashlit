@@ -1,4 +1,4 @@
-import type { Logger } from "@paisa/shared";
+import type { Logger } from "@cashlit/shared";
 import Fastify from "fastify";
 import { isValidBearer } from "./auth";
 import type { StatusRepo } from "./status";

@@ -8,9 +8,9 @@ import logging
 import pytest
 import yaml
 
-from paisa_parser.log import RedactingJsonFormatter
-from paisa_parser.paths import config_path
-from paisa_parser.redaction import get_redactor, redact
+from cashlit_parser.log import RedactingJsonFormatter
+from cashlit_parser.paths import config_path
+from cashlit_parser.redaction import get_redactor, redact
 
 CASES = yaml.safe_load(config_path("redaction.cases.yaml").read_text(encoding="utf-8"))
 R = get_redactor()
@@ -46,7 +46,7 @@ def test_circular_reference():
 
 def test_logger_redacts_message_and_extra():
     stream = io.StringIO()
-    logger = logging.getLogger("paisa.test-redaction")
+    logger = logging.getLogger("cashlit.test-redaction")
     handler = logging.StreamHandler(stream)
     handler.setFormatter(RedactingJsonFormatter("test"))
     logger.addHandler(handler)

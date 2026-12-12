@@ -1,5 +1,5 @@
 {
-  "name": "paisa-buddy",
+  "name": "cashlit",
   "version": "0.0.0",
   "private": true,
   "description": "Self-hosted, single-user personal finance agent used through Telegram.",
@@ -12,16 +12,16 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "concurrently -n api,bot -c blue,magenta \"npm run dev -w @paisa/api\" \"npm run dev -w @paisa/bot\"",
-    "dev:api": "npm run dev -w @paisa/api",
-    "dev:bot": "npm run dev -w @paisa/bot",
+    "dev": "concurrently -n api,bot -c blue,magenta \"npm run dev -w @cashlit/api\" \"npm run dev -w @cashlit/bot\"",
+    "dev:api": "npm run dev -w @cashlit/api",
+    "dev:bot": "npm run dev -w @cashlit/bot",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "biome check .",
     "format": "biome check --write .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "db:migrate": "npm run db:migrate -w @paisa/api",
-    "db:generate": "npm run db:generate -w @paisa/api",
+    "db:migrate": "npm run db:migrate -w @cashlit/api",
+    "db:generate": "npm run db:generate -w @cashlit/api",
     "whoami": "tsx scripts/whoami.ts",
     "test:py": "cd services/parser && uv run pytest",
     "lint:py": "cd services/parser && uv run ruff check . && uv run ruff format --check ."

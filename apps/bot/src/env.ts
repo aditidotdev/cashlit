@@ -1,4 +1,4 @@
-import { loadDotEnv, parseEnv } from "@paisa/shared";
+import { loadDotEnv, parseEnv } from "@cashlit/shared";
 import { z } from "zod";
 
 const schema = z.object({

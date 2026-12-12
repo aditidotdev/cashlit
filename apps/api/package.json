@@ -1,5 +1,5 @@
 {
-  "name": "@paisa/api",
+  "name": "@cashlit/api",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "db:migrate": "tsx src/db/migrate.ts"
   },
   "dependencies": {
-    "@paisa/shared": "*",
+    "@cashlit/shared": "*",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.9",
     "postgres": "^4.3.0",

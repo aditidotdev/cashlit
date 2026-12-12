@@ -1,5 +1,5 @@
 import { Writable } from "node:stream";
-import { createLogger } from "@paisa/shared";
+import { createLogger } from "@cashlit/shared";
 import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
 import { isAllowedBindHost } from "../src/env";

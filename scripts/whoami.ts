@@ -7,7 +7,7 @@
  * The ID is printed to this terminal only. It is not logged and the bot
  * sends no reply. Stop the main bot first (Telegram allows one poller).
  */
-import { configureOutboundNetwork, loadDotEnv, parseEnv, redact } from "@paisa/shared";
+import { configureOutboundNetwork, loadDotEnv, parseEnv, redact } from "@cashlit/shared";
 import { Bot } from "grammy";
 import { z } from "zod";
 

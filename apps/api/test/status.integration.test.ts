@@ -1,4 +1,4 @@
-import { loadDotEnv } from "@paisa/shared";
+import { loadDotEnv } from "@cashlit/shared";
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb } from "../src/db/client";
 import { runMigrations } from "../src/db/migrate";

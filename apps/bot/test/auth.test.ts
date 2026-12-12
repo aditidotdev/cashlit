@@ -1,5 +1,5 @@
 import { Writable } from "node:stream";
-import { createLogger } from "@paisa/shared";
+import { createLogger } from "@cashlit/shared";
 import type { Bot } from "grammy";
 import type { Update } from "grammy/types";
 import { describe, expect, it, vi } from "vitest";
@@ -14,8 +14,8 @@ const TOKEN = "123456789:AAFakeFakeFakeFakeFakeFakeFakeFake12";
 const botInfo = {
   id: 999,
   is_bot: true,
-  first_name: "Paisa Buddy",
-  username: "paisa_test_bot",
+  first_name: "Cashlit",
+  username: "cashlit_test_bot",
   can_join_groups: false,
   can_read_all_group_messages: false,
   supports_inline_queries: false,
@@ -87,7 +87,7 @@ describe("bot owner-only access", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]?.method).toBe("sendMessage");
     expect(sent[0]?.payload.text).toBe(
-      "Paisa Buddy is running ✅\nDB ok · schema v1 · 12 Dec 2026, 6:05 pm IST",
+      "Cashlit is running ✅\nDB ok · schema v1 · 12 Dec 2026, 6:05 pm IST",
     );
   });
 

@@ -16,9 +16,9 @@ One entry per non-obvious choice: what we decided, why, and what we gave up. New
 **Why:** The future dashboard (Telegram Mini App) and any other interface reuse the same API and business logic. The token is defence in depth even on localhost, and will be required anyway once the dashboard reaches the API over Tailscale.
 **Trade-off:** One more process and a network hop.
 
-## D-003 · Monorepo with npm workspaces; repo root is `money_tracker/` (Stage 0)
+## D-003 · Monorepo with npm workspaces; repo root is `cashlit/` (Stage 0)
 
-**Decision:** `apps/bot`, `apps/api`, `packages/shared` as npm workspaces; Python in `services/parser` as a separate `uv` project. The repo lives in the existing `money_tracker/` folder.
+**Decision:** `apps/bot`, `apps/api`, `packages/shared` as npm workspaces; Python in `services/parser` as a separate `uv` project. The repo lives in the project folder (`cashlit/`).
 **Why:** npm workspaces are built into Node, so no extra tool. Keeping the repo in the existing folder means `CLAUDE.md` always applies.
 **Trade-off:** No task caching like Turborepo/Nx; not needed at this size.
 
@@ -84,3 +84,8 @@ One entry per non-obvious choice: what we decided, why, and what we gave up. New
 
 **Decision:** The bot catches startup errors and registers `uncaughtException`/`unhandledRejection` handlers that log through the redacting logger; `whoami` prints redacted messages.
 **Why:** The first real run crashed with an uncaught grammY error, which Node printed raw, **including the bot token** (grammY puts it in the request URL). The token had to be revoked. Shared redaction tests now include that exact URL shape.
+
+## D-015 · Project renamed to Cashlit (Stage 0)
+
+**Decision:** The project was renamed from "Paisa Buddy" (folder `money_tracker/`) to **Cashlit**: npm scope `@cashlit/*`, Python package `cashlit_parser`, compose project and Postgres database `cashlit`.
+**Why:** Owner's choice of product name. Done right after Stage 0 while the rename was cheap; the database held only the Stage 0 `schema_version` row, so it was recreated rather than migrated. Older commits keep the old names.

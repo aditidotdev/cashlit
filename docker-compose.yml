@@ -1,10 +1,10 @@
-# Local infrastructure for Paisa Buddy.
+# Local infrastructure for Cashlit.
 #
 # Every port is bound to 127.0.0.1. Docker bypasses ufw, so binding to
 # localhost is what keeps these services off the network (see DECISIONS.md D-006).
 # Secrets come from .env (git-ignored); compose fails fast if one is missing.
 
-name: paisa-buddy
+name: cashlit
 
 services:
   postgres:

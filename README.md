@@ -1,4 +1,4 @@
-# Paisa Buddy
+# Cashlit
 
 A self-hosted, single-user personal finance agent used through Telegram. It tracks spending, plans investments around goals and sends reminders. It is read-only: it never logs into a bank or moves money.
 

@@ -1,4 +1,4 @@
-import { hashForLog, type Logger } from "@paisa/shared";
+import { hashForLog, type Logger } from "@cashlit/shared";
 import { Bot } from "grammy";
 import type { ApiClient } from "./api-client";
 import { ownerOnly } from "./auth";

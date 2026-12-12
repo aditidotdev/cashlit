@@ -1,6 +1,6 @@
 # Redaction rules for logs. Loaded by BOTH the TypeScript logger
 # (packages/shared/src/redact.ts) and the Python logger
-# (services/parser/src/paisa_parser/redaction.py).
+# (services/parser/src/cashlit_parser/redaction.py).
 #
 # Rule: logs never contain raw SMS text, account numbers, UPI IDs or names.
 # Over-redacting is the safe failure. Every change here must keep

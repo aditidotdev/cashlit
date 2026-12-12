@@ -1,4 +1,4 @@
-import { loadDotEnv, parseEnv } from "@paisa/shared";
+import { loadDotEnv, parseEnv } from "@cashlit/shared";
 import { z } from "zod";
 
 /** Hosts the API may bind to: localhost, or a Tailscale (CGNAT 100.64.0.0/10) address. */
