@@ -2,10 +2,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadAppConfig } from "../src/config";
 import { createCipher } from "../src/crypto";
 import type { Db } from "../src/db/client";
+import { notifications, reviewItems } from "../src/db/schema";
 import { databaseName, ledgerCounts, purgeLedger } from "../src/ledger/purge";
 import { createLedgerRepo } from "../src/ledger/repo";
 import { syncReferenceData } from "../src/ledger/sync";
 import { createSettingsRepo } from "../src/settings";
+import { seedStatement } from "./helpers/statements";
 import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
 
 describe("databaseName", () => {
@@ -31,9 +33,9 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
     await syncReferenceData(conn.db, config);
   });
 
-  it("counts, then empties ledger, payees, audit and settings but keeps categories", async () => {
+  it("counts, then empties ledger, payees, statements, audit and settings but keeps categories", async () => {
     const repo = createLedgerRepo(conn.db, cipher, config);
-    await repo.create(
+    const { transaction } = await repo.create(
       {
         amountPaise: 25_000,
         direction: "debit",
@@ -46,9 +48,19 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
     );
     await createSettingsRepo(conn.db, cipher).setExportEmail("a@b.in", "bot");
 
+    const { line } = await seedStatement(conn.db, { transactionId: transaction.id });
+    await conn.db
+      .insert(reviewItems)
+      .values({ kind: "confirm_match", transactionId: transaction.id, lineId: line.id });
+    await conn.db.insert(notifications).values({ kind: "statement_stale", dedupeKey: "x" });
+
     expect(await ledgerCounts(conn.db)).toEqual({
       transactions: 1,
       payees: 1,
+      statement_imports: 1,
+      statement_lines: 1,
+      review_items: 1,
+      notifications: 1,
       audit_log: 2,
       user_settings: 1,
     });
@@ -56,6 +68,10 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
     expect(await ledgerCounts(conn.db)).toEqual({
       transactions: 0,
       payees: 0,
+      statement_imports: 0,
+      statement_lines: 0,
+      review_items: 0,
+      notifications: 0,
       audit_log: 0,
       user_settings: 0,
     });

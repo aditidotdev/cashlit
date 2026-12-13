@@ -234,3 +234,18 @@ Raw Details text never leaves the process. UPI texts become reference, payee, UP
 `npm run statement:check -- <file>` runs the same parser and prints only counts and masked text shapes.
 **Why:** A weekly command doesn't justify another running process and port. A missed or misread row is worse than a rejected file, and the bank's running balance and totals make a misread amount nearly impossible to miss. This replaces nothing in D-021: raw bank text is still parsed in Python.
 **Trade-off:** If the bank changes its layout, imports stop until the config or parser is updated. The bank also cuts payees to about 8 characters and UPI IDs to 10, so a payee name from a statement may stand for more than one person.
+
+## D-030 · Statement tables: every bank line kept once, the database enforces it (Stage 2)
+
+**Decision:** Migration `0004` adds `statement_imports` (which days each file covered), `statement_lines` (each bank line once, linked to the one ledger entry it stands for), `review_items` (questions for the owner) and `notifications`. The rules that prevent double counting are constraints, not just code:
+
+- `line_key` is unique, so a line can't be stored twice.
+- `transaction_id` on a line is unique, so one entry can't stand for two bank lines.
+- A line is either linked to an entry or `held` while a question is open, never both and never neither.
+- One open question per entry and per line, and only answers that fit the question.
+- `dedupe_key` on notifications is unique, so a reminder can't be queued twice.
+
+Migration `0005` blocks hard deletes on the first three, as in D-018. Balances, the account's last 4 digits and a held line's payee and note are encrypted; amounts, dates and reference numbers are not, because matching needs them in SQL. A held line keeps its details only until the question is answered.
+
+**Why:** Statement lines are separate from ledger entries because they are two different claims: what the bank says and what the owner logged. Keeping both is what makes a difference between them visible.
+**Trade-off:** More tables than adding a few columns to `transactions`, and matched amounts are stored twice.

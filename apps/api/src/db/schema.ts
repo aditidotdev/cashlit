@@ -2,14 +2,18 @@ import { type SQL, sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   bigint,
+  boolean,
   check,
+  date,
   index,
+  integer,
   jsonb,
   pgEnum,
   pgTable,
   smallint,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -29,7 +33,8 @@ export const appMeta = pgTable("app_meta", {
 // Reference data, synced from config/ at API start-up (never edited by hand).
 // ---------------------------------------------------------------------------
 
-export const CATEGORY_KINDS = ["expense", "income"] as const;
+/** transfer: money moved between own pockets (cash withdrawal), never spending or income. */
+export const CATEGORY_KINDS = ["expense", "income", "transfer"] as const;
 
 /** Category tree from config/categories.yaml. smallint ids keep Telegram button data short. */
 export const categories = pgTable(
@@ -137,6 +142,7 @@ export const transactions = pgTable(
       .where(sql`${t.deletedAt} is null`),
     index("transactions_category_idx").on(t.categoryId),
     index("transactions_payee_idx").on(t.payeeId),
+    index("transactions_ref_no_idx").on(t.refNo).where(sql`${t.refNo} is not null`),
     index("transactions_deleted_batch_idx")
       .on(t.deletedBatch)
       .where(sql`${t.deletedBatch} is not null`),
@@ -150,6 +156,7 @@ export const AUDIT_ACTIONS = [
   "restore",
   "delete_all",
   "restore_all",
+  "import",
 ] as const;
 export const AUDIT_ACTORS = ["bot", "api", "dashboard", "script", "system"] as const;
 
@@ -176,6 +183,163 @@ export const auditLog = pgTable(
     index("audit_log_entity_idx").on(t.entityType, t.entityId),
   ],
 );
+
+// ---------------------------------------------------------------------------
+// Bank statements (Stage 2A, D-030). The statement is the source of truth: each
+// bank line exists here once, linked to the one ledger entry it stands for.
+// ---------------------------------------------------------------------------
+
+/** One imported file. Says which days are covered. The file itself is not kept. */
+export const statementImports = pgTable(
+  "statement_imports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    accountId: smallint("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    /** Last 4 digits only, to refuse a file from another account. */
+    accountLast4Enc: text("account_last4_enc").notNull(),
+    /** Calendar days in India, both included. */
+    periodStart: date("period_start").notNull(),
+    periodEnd: date("period_end").notNull(),
+    /** The file was made on its last day, so that day may have more lines later. */
+    lastDayPartial: boolean("last_day_partial").notNull(),
+    openingPaiseEnc: text("opening_paise_enc").notNull(),
+    closingPaiseEnc: text("closing_paise_enc").notNull(),
+    lineCount: integer("line_count").notNull(),
+    newLineCount: integer("new_line_count").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("statement_imports_period_order", sql`${t.periodStart} <= ${t.periodEnd}`),
+    check(
+      "statement_imports_counts",
+      sql`${t.newLineCount} >= 0 and ${t.newLineCount} <= ${t.lineCount}`,
+    ),
+    index("statement_imports_account_period_idx").on(t.accountId, t.periodEnd),
+  ],
+);
+
+/**
+ * matched: linked to an entry that was already in the ledger.
+ * added: the entry was created from this line.
+ * held: might be an entry we have; waiting for the owner's answer, not in totals yet.
+ */
+export const LINE_STATES = ["matched", "added", "held"] as const;
+
+export const statementLines = pgTable(
+  "statement_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** The import that first brought this line. */
+    importId: uuid("import_id")
+      .notNull()
+      .references(() => statementImports.id),
+    accountId: smallint("account_id")
+      .notNull()
+      .references(() => accounts.id),
+    /** Keyed hash of the line. The same bank line always gives the same key. */
+    lineKey: text("line_key").notNull().unique(),
+    txnDate: date("txn_date").notNull(),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    direction: directionEnum("direction").notNull(),
+    refNo: text("ref_no"),
+    /** Before the owner started logging: kept, but never asked about. */
+    isHistory: boolean("is_history").notNull(),
+    state: text("state").notNull(),
+    /** One entry can stand for one bank line only. */
+    transactionId: uuid("transaction_id")
+      .unique()
+      .references(() => transactions.id),
+    /** Payee, note etc. as encrypted JSON, only while held (an entry may still be made from it). */
+    heldDetailsEnc: text("held_details_enc"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check("statement_lines_state_check", inList(t.state, LINE_STATES)),
+    check("statement_lines_amount_positive", sql`${t.amountPaise} > 0`),
+    check(
+      "statement_lines_held_unlinked",
+      sql`(${t.state} = 'held') = (${t.transactionId} is null)`,
+    ),
+    check(
+      "statement_lines_held_details",
+      sql`(${t.state} = 'held') = (${t.heldDetailsEnc} is not null)`,
+    ),
+    index("statement_lines_account_date_idx").on(t.accountId, t.txnDate),
+    index("statement_lines_import_idx").on(t.importId),
+  ],
+);
+
+/**
+ * confirm_match: is this bank line the same payment as this entry?
+ * not_in_statement: an entry the bank doesn't show.
+ */
+export const REVIEW_KINDS = ["confirm_match", "not_in_statement"] as const;
+/** obsolete: settled without an answer, e.g. the entry was undone or matched later. */
+export const REVIEW_RESOLUTIONS = [
+  "same",
+  "separate",
+  "cash",
+  "duplicate",
+  "keep",
+  "obsolete",
+] as const;
+
+/** Questions for the owner, answered one by one in /review. */
+export const reviewItems = pgTable(
+  "review_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: text("kind").notNull(),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => transactions.id),
+    lineId: uuid("line_id").references(() => statementLines.id),
+    resolution: text("resolution"),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("review_items_kind_check", inList(t.kind, REVIEW_KINDS)),
+    check(
+      "review_items_line_check",
+      sql`(${t.kind} = 'confirm_match') = (${t.lineId} is not null)`,
+    ),
+    check(
+      "review_items_resolution_check",
+      sql`${t.resolution} is null
+        or ${t.resolution} = 'obsolete'
+        or (${t.kind} = 'confirm_match' and ${t.resolution} in ('same', 'separate'))
+        or (${t.kind} = 'not_in_statement' and ${t.resolution} in ('cash', 'duplicate', 'keep'))`,
+    ),
+    check(
+      "review_items_resolved_together",
+      sql`(${t.resolution} is null) = (${t.resolvedAt} is null)`,
+    ),
+    // At most one open question per entry and per bank line.
+    uniqueIndex("review_items_open_transaction_idx")
+      .on(t.transactionId)
+      .where(sql`${t.resolvedAt} is null`),
+    uniqueIndex("review_items_open_line_idx")
+      .on(t.lineId)
+      .where(sql`${t.resolvedAt} is null and ${t.lineId} is not null`),
+  ],
+);
+
+/**
+ * Messages the bot should send on its own. The unique dedupe_key is what stops
+ * the same reminder going out twice. Payload: dates and counts only.
+ */
+export const notifications = pgTable("notifications", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  kind: text("kind").notNull(),
+  dedupeKey: text("dedupe_key").notNull().unique(),
+  payload: jsonb("payload").notNull().default({}),
+  createdAt: createdAt(),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+});
 
 /** Encrypted per-user settings (e.g. the export email). */
 export const userSettings = pgTable("user_settings", {

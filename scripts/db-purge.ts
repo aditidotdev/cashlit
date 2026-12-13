@@ -1,5 +1,6 @@
 /**
- * Laptop only: permanently erases every entry, payee, audit row and setting.
+ * Laptop only: permanently erases every entry, payee, statement line,
+ * audit row and setting.
  *
  *   npm run db:purge
  *
@@ -26,7 +27,7 @@ const { db, close } = createDb(env.DATABASE_URL, { max: 1 });
 try {
   const counts = await ledgerCounts(db);
   console.log(`\nDatabase "${name}" holds:`);
-  for (const [table, n] of Object.entries(counts)) console.log(`  ${table.padEnd(14)} ${n}`);
+  for (const [table, n] of Object.entries(counts)) console.log(`  ${table.padEnd(18)} ${n}`);
   console.log("\nThis erases all of it for good. Categories and accounts are kept.");
   console.log("Export first if you might want it: npm run export:local\n");
 

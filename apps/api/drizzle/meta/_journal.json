@@ -29,6 +29,20 @@
       "when": 1797104269156,
       "tag": "0003_append_only_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797187570786,
+      "tag": "0004_statement_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797187571710,
+      "tag": "0005_statement_guards",
+      "breakpoints": true
     }
   ]
 }
