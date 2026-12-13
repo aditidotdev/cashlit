@@ -56,7 +56,7 @@ One entry per non-obvious choice: what we decided, why, and what we gave up. New
 
 **Decision:** The laptop's Linux partitions are not encrypted (ext4, dual boot with Windows). Re-installing with LUKS is postponed; full-disk encryption is required on the always-on mini PC.
 **Why:** In-place encryption isn't practical, and a reinstall costs about half a day before any code exists.
-**Accepted risk:** If the laptop is lost or stolen, anything in Postgres or `.env` is readable. **Mitigation:** no real bank SMS, statements or account numbers on the laptop until the mini PC exists; sensitive fields will be encrypted in code from Stage 1. **Resolved 12 Dec 2026:** manual entries (amount, category, payment method, short note) are acceptable on the laptop, on condition that the free-text `note` field is encrypted in code (application-level encryption, key only in `.env`) from Stage 1. Bank SMS, statements and account numbers still wait for the mini PC.
+**Accepted risk:** If the laptop is lost or stolen, anything in Postgres or `.env` is readable. **Mitigation:** no real bank SMS, statements or account numbers on the laptop until the mini PC exists; sensitive fields will be encrypted in code from Stage 1. **Resolved 12 Dec 2026:** manual entries (amount, category, payment method, short note) are acceptable on the laptop, on condition that the free-text `note` field is encrypted in code (application-level encryption, key only in `.env`) from Stage 1. Bank SMS, statements and account numbers still wait for the mini PC. **Amended 13 Dec 2026:** statements are now allowed, see D-027.
 
 ## D-010 · Node 24 LTS (Stage 0)
 
@@ -206,3 +206,21 @@ The CSV: one row per active entry, IST times, rupees with two decimals, parent c
 **Why:** Telegram keeps every bot message on its servers, so the file must not go through the chat. Gmail SMTP from the owner's own account adds no new service and works without a public address (outbound only). A zip password would need a second secret to manage and standard zip encryption is weak anyway, so it added effort without much protection.
 
 **Trade-off:** The export sits in Gmail in plain text until deleted (accepted risk 4 in the threat model). The app password can send mail as the owner, so it lives only in `.env` and should be revoked if the laptop is lost.
+
+## D-026 · Stage 2 split: statements now (2A), live sources later (2B) (Stage 2)
+
+**Decision:** Stage 2A is statement import, reconciliation, the review queue and source health. Stage 2B is everything that needs the phone or bank alerts: forwarder, webhook, SMS, Google Pay and email parsers, the quick-log nudge. Stage 3 may start once 2A's "Done when" list passes.
+**Why:** No SBI SMS or email alerts are arriving, so there is nothing to parse yet. The weekly statement is the source of truth in the plan anyway, and it catches every debit.
+**Trade-off:** Until 2B, a payment that wasn't logged by hand appears only at the next import, up to a week late.
+
+## D-027 · Real statements allowed on the laptop, with safeguards (Stage 2, amends D-009)
+
+**Decision:** Real bank statements may be imported on the laptop before the mini PC exists, on these conditions: the file is deleted after a successful import; payees, notes and balances are encrypted in code; only the last 4 digits of the account number leave the parser; files never go through Telegram.
+**Why:** Stage 2A can't be checked against real life without real statements, and the mini PC has no date.
+**Accepted risk:** On a stolen laptop, amounts, dates, categories and reference numbers are readable in Postgres, and the encryption key is on the same disk. Deleting a file from an SSD doesn't guarantee it is erased. Full-disk encryption is still required on the mini PC. Bank SMS and full account numbers are still not stored.
+
+## D-028 · Learn the statement format from a masked layout (Stage 2)
+
+**Decision:** `npm run statement:inspect -- <file>` detects the format from the file's bytes and prints its layout with letters as `x`, digits as `9`, and only a fixed list of column titles and bank terms readable. The parser is written from that output and tested on made-up statements. The libraries for reading every format sit in a separate `inspect` dependency group; the parser will depend only on the one it needs.
+**Why:** The exact SBI format isn't documented and was unknown when Stage 2 started. Masking means a real statement never has to be shown to anyone, including an AI assistant, or turned into a test fixture.
+**Trade-off:** Lengths stay visible (a 5-letter name, a 6-digit amount). Odd descriptions can only be diagnosed by shape.

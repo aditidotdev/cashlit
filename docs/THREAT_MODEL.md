@@ -1,6 +1,6 @@
 # Threat model
 
-Version 2 · Stage 1 · 13 Dec 2026. Review at the end of every stage and in full in Stage 8.
+Version 3 · Stage 2A (in progress) · 13 Dec 2026. Review at the end of every stage and in full in Stage 8.
 
 ## What we protect
 
@@ -38,7 +38,7 @@ Version 2 · Stage 1 · 13 Dec 2026. Review at the end of every stage and in ful
 | T3  | Database or Redis reachable from the network          | Ports bound to 127.0.0.1 (Docker bypasses ufw); passwords required; ufw default-deny                                                                                                                                                                | ✅ Stage 0                             |
 | T4  | API reachable from the network or called without auth | API binds only to localhost or a Tailscale 100.x IP (enforced in code); bearer token on every route except health                                                                                                                                   | ✅ Stage 0                             |
 | T5  | Personal data written to logs                         | Config-driven redaction in TS and Python on every message, object and binding; shared tests; stranger IDs stored as keyed hashes                                                                                                                    | ✅ Stage 0                             |
-| T6  | Laptop lost or stolen                                 | **Accepted risk until the mini PC (D-009):** no full-disk encryption. No real bank SMS, statements or account numbers on the laptop; sensitive fields encrypted in code from Stage 1                                                                | ⚠️ Accepted                            |
+| T6  | Laptop lost or stolen                                 | **Accepted risk until the mini PC (D-009):** no full-disk encryption. Statements allowed with safeguards (D-027): file deleted after import, payees, notes and balances encrypted in code. No bank SMS or full account numbers                      | ⚠️ Accepted                            |
 | T7  | Malware on the laptop                                 | OS updates, no untrusted software, secrets only in `.env`                                                                                                                                                                                           | Ongoing                                |
 | T8  | Telegram account takeover exposes chat history        | Telegram 2-step verification on; chats carry categories and totals only, details in the dashboard                                                                                                                                                   | 2FA ✅; chat content rule from Stage 1 |
 | T9  | Phone forwarder leaks OTPs or personal SMS            | Filter on the device: SBI and Google Pay senders only, drop "OTP", send only needed fields; tested                                                                                                                                                  | Stage 2                                |
@@ -53,7 +53,7 @@ Version 2 · Stage 1 · 13 Dec 2026. Review at the end of every stage and in ful
 
 ## Accepted risks
 
-1. **Unencrypted laptop disk** (T6, D-009) until the always-on mini PC with full-disk encryption. Decided: manual entries are allowed on the laptop, with the `note` field encrypted in code; no bank SMS, statements or account numbers until the mini PC.
+1. **Unencrypted laptop disk** (T6, D-009) until the always-on mini PC with full-disk encryption. Decided: manual entries are allowed on the laptop, with the `note` field encrypted in code; no bank SMS or full account numbers until the mini PC. Statements are allowed from Stage 2A (D-027): amounts, dates, categories and reference numbers are then readable on a stolen laptop, and a deleted file may be recoverable from the SSD.
 2. **Telegram sees chat content** (T8). Keep messages to categories and totals.
 3. **A single laptop is a single point of failure** until backups exist (Stage 8).
 4. **Export CSVs sit in Gmail unencrypted** (T16, D-025). The only new outbound connection is SMTP to `smtp.gmail.com:465`, made only when `/export` is pressed. Delete export emails after saving the file; revoke the app password if the laptop is lost.

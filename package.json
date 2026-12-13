@@ -25,8 +25,9 @@
     "db:purge": "tsx scripts/db-purge.ts",
     "export:local": "tsx scripts/export-local.ts",
     "whoami": "tsx scripts/whoami.ts",
-    "test:py": "cd services/parser && uv run pytest",
-    "lint:py": "cd services/parser && uv run ruff check . && uv run ruff format --check ."
+    "statement:inspect": "uv run --project services/parser --locked --group inspect python -m cashlit_parser.statement.inspect",
+    "test:py": "cd services/parser && uv run --group inspect pytest",
+    "lint:py": "cd services/parser && uv run --group inspect ruff check . && uv run --group inspect ruff format --check ."
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

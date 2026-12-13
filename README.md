@@ -2,7 +2,7 @@
 
 A self-hosted, single-user personal finance agent used through Telegram. It tracks spending, plans investments around goals and sends reminders. It is read-only: it never logs into a bank or moves money.
 
-**Status:** Stage 0 (setup and foundations) complete. Next: Stage 1, core ledger and manual entry.
+**Status:** Stage 1 (core ledger and manual entry) complete. In progress: Stage 2A, statement import and reconciliation.
 
 ## Layout
 
@@ -11,7 +11,7 @@ A self-hosted, single-user personal finance agent used through Telegram. It trac
 | `apps/bot/`        | Telegram bot (grammY, long polling). Calls the API only.                |
 | `apps/api/`        | Backend API (Fastify, Drizzle, Postgres).                               |
 | `packages/shared/` | Shared TypeScript: logger with redaction, env helpers, time formatting. |
-| `services/parser/` | Python: parsing and maths (from Stage 1).                               |
+| `services/parser/` | Python: parsing and maths (from Stage 2).                               |
 | `config/`          | Rules, thresholds and redaction patterns.                               |
 | `docs/`            | Threat model and other docs.                                            |
 | `DECISIONS.md`     | Design decisions and their reasons.                                     |
@@ -38,6 +38,8 @@ Then send `/start` to your bot.
 | `npm run lint` / `npm run format` | Biome check / fix                                                                                      |
 | `npm run typecheck`               | TypeScript type check                                                                                  |
 | `npm run db:generate`             | Create a SQL migration from schema changes                                                             |
+
+**Statement layout.** `npm run statement:inspect -- <file>` prints the layout of a bank statement (Excel, CSV or PDF) with names, numbers and amounts masked. Keep statements in `data/inbox/` (git-ignored) and delete them when done.
 
 **Test database.** Integration tests never touch the real ledger. They use `cashlit_test`, and refuse to run against a database whose name doesn't end in `_test`. Create it once, then set `TEST_DATABASE_URL` in `.env`:
 

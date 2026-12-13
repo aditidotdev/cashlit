@@ -12,6 +12,13 @@ dev = [
   "pytest>=8",
   "ruff>=0.8",
 ]
+# Only for `npm run statement:inspect`. The parser keeps just the reader it needs.
+inspect = [
+  "msoffcrypto-tool>=6.1.1",
+  "openpyxl>=3.1.5",
+  "pdfplumber>=0.11.11",
+  "xlrd>=2.0.2",
+]
 
 [build-system]
 requires = ["hatchling"]
