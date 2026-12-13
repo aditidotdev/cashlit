@@ -1,0 +1,21 @@
+# Rules for comparing the bank statement with the ledger.
+# Loaded and validated by apps/api/src/config/reconcile.ts (DECISIONS.md D-032).
+
+# The account the statements belong to (a bank account from ledger.yaml).
+account: sbi_savings
+
+# A bank line and an entry with the same amount are linked without asking when
+# their dates are at most this many days apart.
+auto_match_days: 1
+# Up to this many days apart, the bot asks "same payment?". Also how long to wait
+# for a payment to appear in a statement before asking about a missing one.
+window_days: 3
+
+# A real bank line can be larger than the limit for typed entries in ledger.yaml.
+max_amount_paise: 100000000000 # ₹100 crore
+max_lines: 5000
+
+# Category for lines the parser marks as not normal spending (config/statement.yaml `kind`).
+kind_categories:
+  cash_withdrawal: cash_withdrawal
+  bank_charge: bank_charges

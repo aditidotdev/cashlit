@@ -12,6 +12,7 @@ import {
 import { categoriesSchema } from "../src/config/categories";
 import { ledgerSchema } from "../src/config/ledger";
 import { quicklogSchema } from "../src/config/quicklog";
+import { reconcileSchema } from "../src/config/reconcile";
 
 /** A fresh, mutable copy of a real config file's raw YAML. */
 // biome-ignore lint/suspicious/noExplicitAny: test fixtures are mutated freely
@@ -26,6 +27,7 @@ function realConfig(): AppConfig {
     ledger: parseLedger(raw("ledger.yaml")),
     categories: parseCategories(raw("categories.yaml")),
     quicklog: parseQuicklog(raw("quicklog.yaml")),
+    reconcile: parseConfig(raw("reconcile.yaml"), reconcileSchema, "reconcile.yaml"),
   };
 }
 
@@ -48,6 +50,20 @@ describe("real config files", () => {
     expect(accountForMethod(ledger, "cash")).toBe("cash");
     expect(accountForMethod(ledger, "upi")).toBe("sbi_savings");
     expect(accountForMethod(ledger, "card")).toBe("sbi_savings");
+  });
+});
+
+describe("reconcile.yaml", () => {
+  it("must name a bank account and real categories", () => {
+    const cfg = realConfig();
+    cfg.reconcile.account = "cash";
+    cfg.reconcile.kind_categories.bank_charge = "nope";
+    expect(() => crossValidate(cfg)).toThrow(/not a bank account[\s\S]*unknown category "nope"/);
+  });
+
+  it("can't link without asking further apart than it would ask", () => {
+    const bad = { ...raw("reconcile.yaml"), auto_match_days: 4 };
+    expect(() => parseConfig(bad, reconcileSchema, "reconcile.yaml")).toThrow(/window_days/);
   });
 });
 

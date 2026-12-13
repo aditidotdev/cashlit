@@ -23,6 +23,8 @@ export interface FieldCipher {
   decrypt(token: string, purpose: string): string;
   /** Keyed hash of a normalised payee name, for finding a payee without decrypting. */
   nameHash(name: string): string;
+  /** Keyed hash of any exact value. `domain` keeps hashes of different things apart. */
+  fingerprint(domain: string, value: string): string;
 }
 
 /** Thrown for any undecryptable value. The message never contains the value. */
@@ -102,6 +104,11 @@ export function createCipher(keys: { dataKey: string; indexKey: string }): Field
       if (normalised.length === 0) throw new Error("cannot hash an empty name");
       // Domain prefix so the same key can later hash other kinds of value without collisions.
       return createHmac("sha256", indexKey).update(`payee_name:v1:${normalised}`).digest("hex");
+    },
+
+    fingerprint(domain, value) {
+      if (!/^[a-z][a-z0-9_]*:v[0-9]+$/.test(domain)) throw new Error("domain must look like x:v1");
+      return createHmac("sha256", indexKey).update(`${domain}:${value}`).digest("hex");
     },
   };
 }

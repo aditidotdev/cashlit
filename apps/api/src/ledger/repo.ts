@@ -4,7 +4,6 @@ import type { PgDatabase } from "drizzle-orm/pg-core";
 import type { PostgresJsQueryResultHKT } from "drizzle-orm/postgres-js";
 import { type AppConfig, accountForMethod, kindFits } from "../config";
 import type { FieldCipher } from "../crypto";
-import type { Db } from "../db/client";
 import type * as schema from "../db/schema";
 import {
   type AUDIT_ACTORS,
@@ -13,6 +12,7 @@ import {
   categories,
   payees,
   type sourceEnum,
+  statementLines,
   transactions,
 } from "../db/schema";
 import { sumToPaise } from "./money";
@@ -27,6 +27,15 @@ export type Direction = "debit" | "credit";
 export type Source = (typeof sourceEnum.enumValues)[number];
 export type Status = "confirmed" | "unconfirmed";
 
+/**
+ * A payee as the bank writes it. Banks cut names short, so the same name can be
+ * several people: the UPI ID is part of who it is (D-032).
+ */
+export interface BankPayee {
+  name: string;
+  upiId: string | null;
+}
+
 export interface NewTransaction {
   amountPaise: number;
   direction: Direction;
@@ -34,6 +43,8 @@ export interface NewTransaction {
   paymentMethod: string;
   categoryId?: number | null;
   payeeName?: string | null;
+  /** Instead of payeeName, for entries made from a statement. */
+  bankPayee?: BankPayee | null;
   note?: string | null;
   source?: Source;
   refNo?: string | null;
@@ -51,6 +62,9 @@ export interface TransactionPatch {
   categoryId?: number | null;
   payeeName?: string | null;
   note?: string | null;
+  /** Set by reconciliation only; the HTTP routes don't accept these two. */
+  bankPayee?: BankPayee;
+  refNo?: string;
 }
 
 export interface CategoryRef {
@@ -116,7 +130,8 @@ export interface ListOptions {
 /** Domain errors. Messages and fields never contain user data. */
 export class LedgerError extends Error {
   constructor(
-    readonly code: "not_found" | "invalid" | "deleted",
+    /** reconciled: the bank statement confirms this value, so it can't be edited. */
+    readonly code: "not_found" | "invalid" | "deleted" | "reconciled",
     readonly field?: string,
   ) {
     super(field ? `${code}: ${field}` : code);
@@ -150,12 +165,13 @@ export interface LedgerRepo {
 // ---------------------------------------------------------------------------
 
 /** Works for both the database and a transaction inside it. */
-type Executor = PgDatabase<PostgresJsQueryResultHKT, typeof schema>;
+export type Executor = PgDatabase<PostgresJsQueryResultHKT, typeof schema>;
 type TxRow = typeof transactions.$inferSelect;
 
 export const PURPOSE = {
   note: "transactions.note",
   payeeName: "payees.display_name",
+  payeeIdentifiers: "payees.raw_identifiers",
 } as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -178,18 +194,15 @@ function decodeCursor(cursor: string): { occurredAt: Date; id: string } {
   return { occurredAt, id };
 }
 
-export function createLedgerRepo(db: Db, cipher: FieldCipher, config: AppConfig): LedgerRepo {
+/** `db` may be an open transaction: every write then happens inside it. */
+export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppConfig): LedgerRepo {
   const limits = config.ledger.limits;
   const methods = new Set(config.ledger.payment_methods);
 
   // --- validation (the API validates too; this is the last line of defence) ---
 
-  function checkAmount(paise: number): void {
-    if (
-      !Number.isSafeInteger(paise) ||
-      paise < limits.min_amount_paise ||
-      paise > limits.max_amount_paise
-    ) {
+  function checkAmount(paise: number, max = limits.max_amount_paise): void {
+    if (!Number.isSafeInteger(paise) || paise < limits.min_amount_paise || paise > max) {
       throw new LedgerError("invalid", "amountPaise");
     }
   }
@@ -239,6 +252,31 @@ export function createLedgerRepo(db: Db, cipher: FieldCipher, config: AppConfig)
       .onConflictDoUpdate({ target: payees.nameHash, set: { nameHash: sql`excluded.name_hash` } })
       .returning({ id: payees.id });
     return row?.id ?? null;
+  }
+
+  /** One payee per bank name and UPI ID. Never merged with a payee the owner typed. */
+  async function bankPayeeIdFor(ex: Executor, { name, upiId }: BankPayee): Promise<string> {
+    const nameHash = cipher.fingerprint("bank_payee:v1", JSON.stringify([name, upiId]));
+    const [row] = await ex
+      .insert(payees)
+      .values({
+        nameHash,
+        displayNameEnc: cipher.encrypt(name, PURPOSE.payeeName),
+        rawIdentifiersEnc:
+          upiId === null ? null : cipher.encrypt(JSON.stringify([upiId]), PURPOSE.payeeIdentifiers),
+      })
+      .onConflictDoUpdate({ target: payees.nameHash, set: { nameHash: sql`excluded.name_hash` } })
+      .returning({ id: payees.id });
+    if (!row) throw new Error("payee upsert returned nothing");
+    return row.id;
+  }
+
+  async function isReconciled(ex: Executor, transactionId: string): Promise<boolean> {
+    const [line] = await ex
+      .select({ id: statementLines.id })
+      .from(statementLines)
+      .where(eq(statementLines.transactionId, transactionId));
+    return line !== undefined;
   }
 
   async function audit(
@@ -333,7 +371,10 @@ export function createLedgerRepo(db: Db, cipher: FieldCipher, config: AppConfig)
 
   return {
     async create(input, actor) {
-      checkAmount(input.amountPaise);
+      checkAmount(
+        input.amountPaise,
+        input.source === "statement" ? config.reconcile.max_amount_paise : undefined,
+      );
       checkMethod(input.paymentMethod);
       checkOccurredAt(input.occurredAt);
       const note = cleanText(input.note, limits.max_note_chars, "note");
@@ -350,7 +391,9 @@ export function createLedgerRepo(db: Db, cipher: FieldCipher, config: AppConfig)
             direction: input.direction,
             occurredAt: input.occurredAt,
             accountId: await accountIdFor(tx, input.paymentMethod),
-            payeeId: await payeeIdFor(tx, payeeName),
+            payeeId: input.bankPayee
+              ? await bankPayeeIdFor(tx, input.bankPayee)
+              : await payeeIdFor(tx, payeeName),
             categoryId,
             paymentMethod: input.paymentMethod,
             source: input.source ?? "manual",
@@ -439,8 +482,16 @@ export function createLedgerRepo(db: Db, cipher: FieldCipher, config: AppConfig)
           if (payeeId !== before.payeeId) next.payeeId = payeeId;
         }
 
+        if (patch.bankPayee) next.payeeId = await bankPayeeIdFor(tx, patch.bankPayee);
+        if (patch.refNo !== undefined && patch.refNo !== before.refNo) next.refNo = patch.refNo;
+
         const direction = patch.direction ?? before.direction;
         if (direction !== before.direction) next.direction = direction;
+        const contradictsBank =
+          next.amountPaise !== undefined ||
+          next.direction !== undefined ||
+          (next.accountId !== undefined && next.accountId !== before.accountId);
+        if (contradictsBank && (await isReconciled(tx, id))) throw new LedgerError("reconciled");
         let categoryId = patch.categoryId !== undefined ? patch.categoryId : before.categoryId;
         if (patch.categoryId != null) {
           await checkCategory(tx, patch.categoryId, direction);

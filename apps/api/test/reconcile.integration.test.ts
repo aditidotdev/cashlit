@@ -1,0 +1,484 @@
+import { and, eq, isNull } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { loadAppConfig } from "../src/config";
+import { createCipher } from "../src/crypto";
+import type { Db } from "../src/db/client";
+import {
+  auditLog,
+  categories,
+  payees,
+  reviewItems,
+  statementImports,
+  statementLines,
+  transactions,
+} from "../src/db/schema";
+import { periodBounds } from "../src/ledger/periods";
+import {
+  createLedgerRepo,
+  type LedgerRepo,
+  type NewTransaction,
+  type TransactionView,
+} from "../src/ledger/repo";
+import { syncReferenceData } from "../src/ledger/sync";
+import {
+  type Answer,
+  createReconciler,
+  type ImportReport,
+  type Reconciler,
+  type StatementInput,
+} from "../src/reconcile";
+import { bankAccount } from "./helpers/bank-file";
+import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
+
+const cipher = createCipher({ dataKey: "a1".repeat(32), indexKey: "b2".repeat(32) });
+const config = loadAppConfig();
+const now = new Date("2026-11-30T06:00:00Z");
+/** Afternoon in India on a November day. */
+const on = (day: number) => new Date(Date.UTC(2026, 10, day, 9, 30));
+
+describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
+  let conn: { db: Db; close: () => Promise<void> };
+  let db: Db;
+  let repo: LedgerRepo;
+  let reconciler: Reconciler;
+  const catId: Record<string, number> = {};
+
+  beforeAll(async () => {
+    conn = await openTestDb();
+    db = conn.db;
+    repo = createLedgerRepo(db, cipher, config);
+    reconciler = createReconciler(db, cipher, config);
+  });
+  afterAll(async () => conn?.close());
+  beforeEach(async () => {
+    await resetLedger(db);
+    await syncReferenceData(db, config);
+    for (const c of await db.select().from(categories)) catId[c.slug] = c.id;
+  });
+
+  const load = (s: StatementInput, dryRun = false) =>
+    reconciler.importStatement(s, "script", { dryRun, now });
+  const log = async (day: number, rupees: number, over: Partial<NewTransaction> = {}) =>
+    (
+      await repo.create(
+        {
+          amountPaise: rupees * 100,
+          direction: "debit",
+          occurredAt: on(day),
+          paymentMethod: "upi",
+          ...over,
+        },
+        "bot",
+      )
+    ).transaction;
+  const openItems = () =>
+    db.select().from(reviewItems).where(isNull(reviewItems.resolvedAt)).orderBy(reviewItems.kind);
+  const answer = async (a: Answer) => {
+    const [item] = await openItems();
+    await reconciler.resolve(item?.id as string, a, "bot");
+  };
+  const active = async () => (await repo.exportRows()) as TransactionView[];
+  const outcomes = (r: ImportReport) => r.lines.map((l) => l.outcome);
+  const spent = async () =>
+    (await repo.summary(periodBounds("month", now, "Asia/Kolkata"))).debit.totalPaise;
+  const rejection = (p: Promise<unknown>) =>
+    p.then(
+      () => "accepted",
+      (e: { code?: string; day?: string }) => [e.code, e.day],
+    );
+
+  it("links a logged entry, adds the rest, and counts everything once", async () => {
+    const tea = await log(5, 20, { categoryId: catId.chai_snacks, note: "masala chai" });
+    const bank = bankAccount([
+      ["2026-11-05", -20, { payee: "TEA STAL", refNo: "612345678901" }],
+      ["2026-11-06", -300, { payee: "ROHIT K", note: "movie" }],
+    ]);
+    const report = await load(bank.file("2026-11-01", "2026-11-10"));
+
+    expect(outcomes(report)).toEqual(["matched", "added"]);
+    expect(await spent()).toBe(32_000);
+    const [first, second] = await active();
+    // The owner's words stay; the bank fills the gaps.
+    expect(first).toMatchObject({
+      id: tea.id,
+      source: "manual",
+      occurredAt: on(5),
+      note: "masala chai",
+      payeeName: "TEA STAL",
+      refNo: "612345678901",
+      category: { slug: "chai_snacks" },
+    });
+    expect(second).toMatchObject({
+      source: "statement",
+      category: null,
+      status: "unconfirmed",
+      payeeName: "ROHIT K",
+      note: "movie",
+      occurredAt: new Date("2026-11-06T06:30:00Z"),
+    });
+  });
+
+  it("importing the same or an overlapping file adds only new lines", async () => {
+    await log(1, 999_999);
+    const bank = bankAccount([
+      ["2026-11-02", -20],
+      ["2026-11-02", -20], // two equal payments on one day
+      ["2026-11-07", -50],
+      ["2026-11-07", -70], // made after the first file was downloaded
+      ["2026-11-09", -90],
+    ]);
+    const early = bank.file("2026-11-01", "2026-11-07", { lastDayPartial: true });
+    early.lines = early.lines.slice(0, 3);
+    early.closingPaise = early.lines[2]?.balancePaise as number;
+
+    expect((await load(early)).counts).toMatchObject({ added: 3, known: 0 });
+    expect((await load(early)).counts).toMatchObject({ added: 0, known: 3 });
+    const later = await load(bank.file("2026-11-07", "2026-11-10"));
+    expect(outcomes(later)).toEqual(["known", "added", "added"]);
+    expect(later.gaps).toEqual([]);
+    expect((await active()).filter((t) => t.source === "statement")).toHaveLength(5);
+  });
+
+  it("one monthly file gives the same ledger as weekly files", async () => {
+    const bank = bankAccount(
+      Array.from({ length: 28 }, (_, i) => [
+        `2026-11-${String(i + 1).padStart(2, "0")}`,
+        i % 5 === 0 ? 1000 : -(i + 10),
+      ]),
+    );
+    const ledger = async () => {
+      for (const d of [3, 12, 19]) await log(d, d + 9);
+      return async () =>
+        (await active()).map((t) => [t.occurredAt, t.direction, t.amountPaise, t.source]);
+    };
+    const monthly = await ledger();
+    await load(bank.file("2026-11-01", "2026-11-28"));
+    const expected = await monthly();
+
+    await resetLedger(db);
+    await syncReferenceData(db, config);
+    const weekly = await ledger();
+    for (const [a, b] of [
+      ["01", "07"],
+      ["08", "14"],
+      ["15", "21"],
+      ["22", "28"],
+    ]) {
+      await load(bank.file(`2026-11-${a}`, `2026-11-${b}`));
+    }
+    expect(await weekly()).toEqual(expected);
+    expect(expected).toHaveLength(28);
+  });
+
+  it("a dry run reports exactly what the import does, and saves nothing", async () => {
+    await log(5, 20);
+    await log(8, 50);
+    const s = bankAccount([
+      ["2026-11-05", -20],
+      ["2026-11-06", -50],
+      ["2026-11-07", -70],
+    ]).file("2026-11-01", "2026-11-20");
+    const preview = await load(s, true);
+    expect(await db.select().from(statementImports)).toHaveLength(0);
+    expect(await db.select().from(statementLines)).toHaveLength(0);
+    expect(await active()).toHaveLength(2);
+    expect(await load(s)).toEqual(preview);
+    expect(outcomes(preview)).toEqual(["matched", "held", "added"]);
+  });
+
+  describe("history", () => {
+    it("lines before the first logged entry are added quietly", async () => {
+      await log(10, 20);
+      const r = await load(
+        bankAccount([
+          ["2026-11-02", -100],
+          ["2026-11-10", -20],
+          ["2026-11-11", -30],
+        ]).file("2026-11-01", "2026-11-20"),
+      );
+      expect(r.startDay).toBe("2026-11-10");
+      expect(r.counts).toMatchObject({ added: 2, matched: 1, history: 1, missing: 0 });
+      expect(r.lines.map((l) => l.history)).toEqual([true, false, false]);
+    });
+
+    it("everything is history when nothing was logged; undone entries don't count", async () => {
+      const t = await log(3, 20);
+      await repo.softDelete(t.id, "bot");
+      const r = await load(bankAccount([["2026-11-05", -20]]).file("2026-11-01", "2026-11-20"));
+      expect(r).toMatchObject({ startDay: null, counts: { history: 1, missing: 0 } });
+    });
+  });
+
+  describe("held lines", () => {
+    const file = () =>
+      bankAccount([["2026-11-06", -50, { payee: "ROHIT K", note: "cab" }]]).file(
+        "2026-11-01",
+        "2026-11-20",
+      );
+
+    it("are asked about and not counted twice meanwhile", async () => {
+      await log(8, 50);
+      const r = await load(file());
+      expect(r.counts).toMatchObject({ held: 1, added: 0, missing: 0 });
+      expect(await spent()).toBe(5_000);
+      const [line] = await db.select().from(statementLines);
+      expect(line?.heldDetailsEnc).toMatch(/^v1\./);
+      expect(await openItems()).toMatchObject([{ kind: "confirm_match" }]);
+    });
+
+    it("'same' links them", async () => {
+      const t = await log(8, 50);
+      await load(file());
+      await answer("same");
+      expect(await openItems()).toEqual([]);
+      expect(await spent()).toBe(5_000);
+      expect(await repo.get(t.id)).toMatchObject({ payeeName: "ROHIT K", note: null });
+      expect(await db.select().from(statementLines)).toMatchObject([
+        { state: "matched", transactionId: t.id, heldDetailsEnc: null },
+      ]);
+    });
+
+    it("'separate' adds the bank line, then asks about the entry the bank doesn't show", async () => {
+      const t = await log(8, 50);
+      await load(file());
+      await answer("separate");
+      expect(await spent()).toBe(10_000);
+      expect((await active())[0]).toMatchObject({ source: "statement", note: "cab" });
+      expect(await openItems()).toMatchObject([{ kind: "not_in_statement", transactionId: t.id }]);
+    });
+
+    it("undoing the entry settles the question: the bank line is added", async () => {
+      const t = await log(8, 50);
+      await log(1, 7, { paymentMethod: "cash" });
+      await load(file());
+      const [item] = await openItems();
+      await repo.softDelete(t.id, "bot");
+      await reconciler.resolve(item?.id as string, "same", "bot"); // a late tap is harmless
+      expect(await openItems()).toEqual([]);
+      expect((await active()).map((x) => x.source)).toEqual(["manual", "statement"]);
+      expect(await db.select().from(reviewItems)).toMatchObject([{ resolution: "obsolete" }]);
+    });
+
+    it("/delete_all hides entries without turning held lines into new ones", async () => {
+      await log(8, 50);
+      await load(file());
+      const { batchId } = await repo.softDeleteAll("bot");
+      await load(file());
+      expect(await active()).toEqual([]);
+      await repo.restoreAll(batchId, "bot");
+      expect(await openItems()).toHaveLength(1);
+    });
+  });
+
+  describe("entries the bank doesn't show", () => {
+    const bank = bankAccount([
+      ["2026-11-05", -20],
+      ["2026-11-18", -40],
+    ]);
+    const setup = async () => {
+      await log(5, 20);
+      const odd = await log(7, 333);
+      return odd;
+    };
+
+    it("are asked about only once enough later days are covered", async () => {
+      const odd = await setup();
+      expect((await load(bank.file("2026-11-01", "2026-11-09"))).counts.missing).toBe(0);
+      expect((await load(bank.file("2026-11-01", "2026-11-10"))).counts.missing).toBe(1);
+      expect((await load(bank.file("2026-11-01", "2026-11-20"))).counts.missing).toBe(0); // once
+      expect(await openItems()).toMatchObject([{ transactionId: odd.id }]);
+    });
+
+    it("cash entries are never asked about", async () => {
+      await log(5, 20, { paymentMethod: "cash" });
+      expect((await load(bank.file("2026-11-01", "2026-11-20"))).counts.missing).toBe(0);
+    });
+
+    it("'cash' moves it to the cash wallet", async () => {
+      const odd = await setup();
+      await load(bank.file("2026-11-01", "2026-11-20"));
+      await answer("cash");
+      expect((await repo.get(odd.id))?.account.slug).toBe("cash");
+      expect(await openItems()).toEqual([]);
+    });
+
+    it("'duplicate' undoes it", async () => {
+      const odd = await setup();
+      await load(bank.file("2026-11-01", "2026-11-20"));
+      await answer("duplicate");
+      expect((await repo.get(odd.id))?.deletedAt).not.toBeNull();
+    });
+
+    it("'keep' leaves it and never asks again", async () => {
+      const odd = await setup();
+      await load(bank.file("2026-11-01", "2026-11-20"));
+      await answer("keep");
+      expect((await load(bank.file("2026-11-01", "2026-11-20"))).counts.missing).toBe(0);
+      expect((await repo.get(odd.id))?.deletedAt).toBeNull();
+    });
+
+    it("rejects an answer to the other kind of question, and an unknown one", async () => {
+      await setup();
+      await load(bank.file("2026-11-01", "2026-11-20"));
+      const [item] = await openItems();
+      await expect(reconciler.resolve(item?.id as string, "same", "bot")).rejects.toMatchObject({
+        code: "invalid",
+      });
+      await expect(
+        reconciler.resolve("00000000-0000-4000-8000-000000000000", "keep", "bot"),
+      ).rejects.toMatchObject({ code: "not_found" });
+    });
+  });
+
+  it("marks withdrawals as transfers and card charges as bank charges", async () => {
+    await log(1, 1, { paymentMethod: "cash" });
+    const plain = { method: "other", refNo: null, payee: null, upiId: null };
+    await load(
+      bankAccount([
+        ["2026-11-05", -2000, { ...plain, kind: "cash_withdrawal", note: "ATM WDL" }],
+        ["2026-11-06", -236, { ...plain, kind: "bank_charge", note: "ATM AMC" }],
+      ]).file("2026-11-01", "2026-11-10"),
+    );
+    const [, atm, fee] = await active();
+    expect(atm?.category?.slug).toBe("cash_withdrawal");
+    expect(fee).toMatchObject({ category: { slug: "bank_charges" }, status: "confirmed" });
+    expect(await spent()).toBe(100 + 23_600);
+  });
+
+  it("same bank name with different UPI IDs is different people, never a typed payee", async () => {
+    await log(1, 5, { payeeName: "Rohit K", paymentMethod: "cash" });
+    await load(
+      bankAccount([
+        ["2026-11-05", -10, { payee: "ROHIT K", upiId: "rohit.k1" }],
+        ["2026-11-06", -11, { payee: "ROHIT K", upiId: "rohitkum" }],
+        ["2026-11-07", -12, { payee: "ROHIT K", upiId: "rohit.k1" }],
+      ]).file("2026-11-01", "2026-11-10"),
+    );
+    const rows = await db.select().from(payees);
+    expect(rows).toHaveLength(3);
+    expect(JSON.stringify(rows)).not.toMatch(/rohit/i);
+  });
+
+  it("locks amount, direction and account of a linked entry, nothing else", async () => {
+    const t = await log(5, 20);
+    await load(bankAccount([["2026-11-05", -20]]).file("2026-11-01", "2026-11-10"));
+    for (const patch of [
+      { amountPaise: 2_100 },
+      { direction: "credit" as const },
+      { paymentMethod: "cash" },
+    ]) {
+      await expect(repo.update(t.id, patch, "bot")).rejects.toMatchObject({ code: "reconciled" });
+    }
+    const ok = await repo.update(
+      t.id,
+      { note: "tea", categoryId: catId.chai_snacks ?? null, paymentMethod: "card" },
+      "bot",
+    );
+    expect(ok).toMatchObject({ note: "tea", paymentMethod: "card" });
+    expect((await repo.softDelete(t.id, "bot")).changed).toBe(true);
+    // Undone on purpose: importing again doesn't bring it back.
+    await load(bankAccount([["2026-11-05", -20]]).file("2026-11-01", "2026-11-10"));
+    expect(await active()).toEqual([]);
+  });
+
+  describe("refused files change nothing", () => {
+    const bank = bankAccount([
+      ["2026-11-02", -20],
+      ["2026-11-05", -30],
+    ]);
+    const unchanged = async () => {
+      expect(await db.select().from(statementImports)).toHaveLength(1);
+      expect(await db.select().from(statementLines)).toHaveLength(2);
+    };
+    beforeEach(async () => {
+      await load(bank.file("2026-11-01", "2026-11-10"));
+    });
+
+    it("another account", async () => {
+      const other = bank.file("2026-11-01", "2026-11-12", { accountLast4: "9999" });
+      expect(await rejection(load(other))).toEqual(["wrong_account", undefined]);
+      await unchanged();
+    });
+
+    it("different lines for days already imported", async () => {
+      const shifted = bankAccount([
+        ["2026-11-02", -20],
+        ["2026-11-05", -31],
+      ]).file("2026-11-01", "2026-11-12");
+      expect(await rejection(load(shifted))).toEqual(["overlap_differs", "2026-11-05"]);
+      const extra = bankAccount([
+        ["2026-11-02", -20],
+        ["2026-11-05", -30],
+        ["2026-11-09", -1],
+      ]).file("2026-11-01", "2026-11-12");
+      expect(await rejection(load(extra))).toEqual(["overlap_differs", "2026-11-09"]);
+      await unchanged();
+    });
+
+    it("a broken balance chain", async () => {
+      const s = bank.file("2026-11-01", "2026-11-12", { openingPaise: 1 });
+      expect(await rejection(load(s))).toEqual(["balance_chain", undefined]);
+      await unchanged();
+    });
+  });
+
+  it("a skipped period imports fine and is reported as a gap", async () => {
+    const bank = bankAccount([
+      ["2026-11-02", -20],
+      ["2026-11-10", -30],
+      ["2026-11-20", -40],
+    ]);
+    await load(bank.file("2026-11-01", "2026-11-07"));
+    const r = await load(bank.file("2026-11-15", "2026-11-25"));
+    expect(r.gaps).toEqual([{ from: "2026-11-08", to: "2026-11-14" }]);
+    expect((await load(bank.file("2026-11-08", "2026-11-14"))).gaps).toEqual([]);
+  });
+
+  it("two imports at once still store each line once", async () => {
+    const s = bankAccount([
+      ["2026-11-02", -20],
+      ["2026-11-03", -20],
+    ]).file("2026-11-01", "2026-11-10");
+    const [a, b] = await Promise.all([load(s), load(s)]);
+    expect((a?.counts.added ?? 0) + (b?.counts.added ?? 0)).toBe(2);
+    expect(await active()).toHaveLength(2);
+  });
+
+  it("audits the import, and every change to an entry, as the script", async () => {
+    const t = await log(5, 20);
+    await load(
+      bankAccount([
+        ["2026-11-05", -20],
+        ["2026-11-06", -30],
+      ]).file("2026-11-01", "2026-11-10"),
+    );
+    const rows = await db.select().from(auditLog).where(eq(auditLog.actor, "script"));
+    expect(rows.map((r) => [r.entityType, r.action])).toEqual([
+      ["statement_import", "import"],
+      ["transaction", "update"],
+      ["transaction", "create"],
+    ]);
+    expect(rows[1]?.entityId).toBe(t.id);
+    expect(JSON.stringify(rows)).not.toMatch(/SHOP|shop123/);
+  });
+
+  it("imports a full year of lines in reasonable time", async () => {
+    const bank = bankAccount(
+      Array.from({ length: 650 }, (_, i) => [
+        new Date(Date.UTC(2026, 3, 1 + Math.floor(i / 3))).toISOString().slice(0, 10),
+        i % 4 === 0 ? 500 : -(100 + i),
+        { payee: `SHOP ${i % 40}` },
+      ]),
+      100_000,
+    );
+    const started = Date.now();
+    const r = await load(bank.file("2026-04-01", "2026-11-13"));
+    expect(r.counts.added).toBe(650);
+    expect(Date.now() - started).toBeLessThan(20_000);
+    const linked = await db
+      .select({ id: transactions.id })
+      .from(transactions)
+      .innerJoin(statementLines, and(eq(statementLines.transactionId, transactions.id)));
+    expect(linked).toHaveLength(650);
+  }, 30_000);
+});

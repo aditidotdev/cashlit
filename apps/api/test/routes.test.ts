@@ -280,12 +280,23 @@ describe("transaction by id", () => {
     expect((await call(app, "PATCH", `/v1/transactions/${TX_ID}`, {})).statusCode).toBe(400);
   });
 
+  it("PATCH can't set what only reconciliation may set", async () => {
+    const { app } = setup();
+    for (const body of [{ refNo: "1" }, { bankPayee: { name: "X", upiId: null } }]) {
+      const res = await call(app, "PATCH", `/v1/transactions/${TX_ID}`, body);
+      expect(res.statusCode).toBe(400);
+    }
+  });
+
   it("PATCH on an undone entry is a 409; on a missing one a 404", async () => {
     const repo = fakeRepo();
     const { app } = setup(repo);
     repo.update.mockRejectedValueOnce(new LedgerError("deleted"));
     const deleted = await call(app, "PATCH", `/v1/transactions/${TX_ID}`, { amountPaise: 100 });
     expect([deleted.statusCode, deleted.json()]).toEqual([409, { error: "deleted" }]);
+    repo.update.mockRejectedValueOnce(new LedgerError("reconciled"));
+    const locked = await call(app, "PATCH", `/v1/transactions/${TX_ID}`, { amountPaise: 100 });
+    expect([locked.statusCode, locked.json()]).toEqual([409, { error: "reconciled" }]);
     repo.update.mockRejectedValueOnce(new LedgerError("not_found"));
     expect(
       (await call(app, "PATCH", `/v1/transactions/${TX_ID}`, { amountPaise: 100 })).statusCode,

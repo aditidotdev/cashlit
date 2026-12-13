@@ -192,6 +192,8 @@ export const TOAST = {
   updated: "Updated ✅",
   gone: "That entry no longer exists",
   undoneFirst: "That entry is undone. Restore it first.",
+  reconciled:
+    "Your bank statement confirms this entry, so its amount, direction and account can't change.",
   expired: "That button is no longer valid",
   apiDown: "Can't reach Cashlit right now ⚠️",
 } as const;

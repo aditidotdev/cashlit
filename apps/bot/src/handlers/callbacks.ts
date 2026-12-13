@@ -46,6 +46,7 @@ async function toastForError(
   deps: HandlerDeps,
 ): Promise<string> {
   if (err instanceof ApiError && err.code === "not_found") return TOAST.gone;
+  if (err instanceof ApiError && err.code === "reconciled") return TOAST.reconciled;
   if (err instanceof ApiError && err.code === "deleted") {
     // Show the entry as undone so its [Restore] button is right there.
     try {

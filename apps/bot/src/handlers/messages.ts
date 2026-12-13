@@ -87,6 +87,11 @@ async function handlePendingInput(
   try {
     result = await deps.api.updateTransaction(pending.txId, patch);
   } catch (err) {
+    if (err instanceof ApiError && err.code === "reconciled") {
+      deps.pending.clear();
+      await ctx.reply(TOAST.reconciled);
+      return;
+    }
     if (err instanceof ApiError && (err.code === "not_found" || err.code === "deleted")) {
       deps.pending.clear();
       await ctx.reply(err.code === "deleted" ? TOAST.undoneFirst : TOAST.gone);

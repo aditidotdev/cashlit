@@ -197,6 +197,22 @@ describe("Edit menu", () => {
     expect(toastOf(sent)).toBe(TOAST.undoneFirst);
   });
 
+  it("explains why an entry confirmed by the bank can't change, by button and by text", async () => {
+    const api = fakeApi({
+      updateTransaction: async () => {
+        throw new ApiError("API returned 409", 409, "reconciled");
+      },
+    });
+    const { bot, sent } = setup(api);
+    await bot.handleUpdate(press(`ef:${TX}:dir`));
+    expect(toastOf(sent)).toBe(TOAST.reconciled);
+    await bot.handleUpdate(press(`ef:${TX}:amount`));
+    await bot.handleUpdate(message(OWNER, "300"));
+    expect(sent.at(-1)?.payload.text).toBe(TOAST.reconciled);
+    await bot.handleUpdate(message(OWNER, "300")); // no longer waiting for an amount
+    expect(api.quickLog).toHaveBeenCalledOnce();
+  });
+
   it("[In/Out] flips the direction immediately", async () => {
     const { bot, api } = setup();
     await bot.handleUpdate(press(`ef:${TX}:dir`));

@@ -255,3 +255,21 @@ Migration `0005` blocks hard deletes on the first three, as in D-018. Balances, 
 **Decision:** Besides `expense` and `income`, a category can be of kind `transfer` ("Cash withdrawal", "Own account"). It fits money in and money out. Summaries leave transfers out of spent and received and report them as one separate "moved" total.
 **Why:** The statement brings in cash withdrawals. Counting one as spending and then counting the cash expenses logged by hand would count the same money twice. Direction stays a plain fact from the bank (money left or entered the account); whether it was spending is a judgement, so it belongs in the category, where one tap can change it.
 **Trade-off:** A transfer between two own accounts is one entry per account, not a linked pair. Only one bank account is tracked, so nothing needs the link yet. Cash withdrawn but never logged shows up nowhere as spending.
+
+## D-032 · Reconciliation: match cautiously, ask when unsure, all or nothing (Stage 2)
+
+**Decision:** `apps/api/src/reconcile/` imports a parsed statement in one database transaction:
+
+- **Check:** the balance chain is verified again in the API, the account's last 4 digits must match earlier files, and a file that overlaps an earlier one must agree with it on every fully covered day.
+- **Identify:** a line's key is a keyed hash of account, day, direction, amount, balance after it and a counter for identical lines. The bank's text is not part of it.
+- **Match** against entries with the same direction and amount: first the same reference number, then the same day, then the nearest days (as many pairs as possible, then the smallest total distance). Up to 1 day apart links silently; 2 to 3 days apart is held and asked about. Thresholds are in `config/reconcile.yaml`.
+- **Add** the rest as new entries. Lines from before the first hand-logged entry are marked as history and never asked about.
+- **Ask** about entries the bank doesn't show, once their day and the 3 days after it are covered. "Keep" is never asked again.
+- **Preview** runs the same code and rolls back, so it can't differ from the import.
+
+A linked entry keeps the owner's category, note, payee and time; the bank fills only gaps. Its amount, direction and account can no longer be edited (`409 reconciled`).
+
+Payees from a statement are identified by bank name plus UPI ID and never merged with typed payees.
+
+**Why:** Both possible mistakes are bad. A wrong link hides a payment, a missed link counts it twice. So only strong evidence links silently, and the total counts a held line once until it's answered. Same-day pairs go first because daily equal payments (tea, bus) would otherwise shift by a day to squeeze in one more pair. The bank cuts names to about 8 characters, so "ROHIT K" alone can't identify a person.
+**Trade-off:** Two different payments of the same amount a day apart can be linked to each other. Totals stay right, but the bank's payee may land on the wrong one. An import of 650 lines takes about 4 seconds because each entry goes through the normal audited write path; that's fine for a weekly command.

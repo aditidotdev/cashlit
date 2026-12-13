@@ -1,0 +1,259 @@
+import { randomUUID } from "node:crypto";
+import { and, eq, gte, lte } from "drizzle-orm";
+import type { AppConfig } from "../config";
+import type { FieldCipher } from "../crypto";
+import type { Db } from "../db/client";
+import { reviewItems, statementLines } from "../db/schema";
+import { type Actor, LedgerError } from "../ledger/repo";
+import {
+  checkStatement,
+  lineIdentities,
+  type StatementInput,
+  type StatementLineInput,
+  StatementRejected,
+} from "./chain";
+import { coverageGaps, type DayRange, isFullyCovered } from "./coverage";
+import { type Day, dayOf, shiftDay } from "./days";
+import { matchLines } from "./match";
+import { createStore } from "./store";
+
+export { type StatementInput, type StatementLineInput, StatementRejected } from "./chain";
+
+/** known: imported before. The others are the line states in the database. */
+export type LineOutcome = "known" | "matched" | "added" | "held";
+
+export interface ImportReport {
+  periodStart: Day;
+  periodEnd: Day;
+  lastDayPartial: boolean;
+  /** First day the owner logged by hand; null when nothing is logged yet. */
+  startDay: Day | null;
+  counts: Record<LineOutcome, number> & {
+    /** Of the added lines, how many are from before startDay. */
+    history: number;
+    /** Entries newly flagged as not in the statement. */
+    missing: number;
+  };
+  /** Days no imported statement covers. */
+  gaps: DayRange[];
+  /** Same order as the lines given. */
+  lines: { row: number; outcome: LineOutcome; history: boolean; daysApart: number | null }[];
+}
+
+/** Answers the owner can give in /review. */
+export const ANSWERS = ["same", "separate", "cash", "duplicate", "keep"] as const;
+export type Answer = (typeof ANSWERS)[number];
+
+export interface Reconciler {
+  /** All or nothing. A dry run does exactly the same work, then rolls it back. */
+  importStatement(
+    input: StatementInput,
+    actor: Actor,
+    options?: { dryRun?: boolean; now?: Date },
+  ): Promise<ImportReport>;
+  resolve(reviewId: string, answer: Answer, actor: Actor): Promise<void>;
+}
+
+/** Thrown to undo a dry run; carries the report out of the transaction. */
+class DryRun extends Error {
+  constructor(readonly report: ImportReport) {
+    super("dry run");
+  }
+}
+
+/** Where an overlapping file disagrees with what was imported before. */
+function checkOverlap(
+  s: StatementInput,
+  newKeys: Map<string, StatementLineInput>,
+  known: { lineKey: string; txnDate: Day }[],
+  files: Parameters<typeof isFullyCovered>[1],
+): void {
+  const knownKeys = new Set(known.map((k) => k.lineKey));
+  for (const k of known) {
+    const mayBeMissing = s.lastDayPartial && k.txnDate === s.periodEnd;
+    if (!newKeys.has(k.lineKey) && !mayBeMissing) {
+      throw new StatementRejected("overlap_differs", undefined, k.txnDate);
+    }
+  }
+  for (const [key, line] of newKeys) {
+    if (!knownKeys.has(key) && isFullyCovered(line.date, files)) {
+      throw new StatementRejected("overlap_differs", line.row, line.date);
+    }
+  }
+}
+
+export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig): Reconciler {
+  const rules = config.reconcile;
+  const tz = config.ledger.display_timezone;
+
+  return {
+    async importStatement(s, actor, { dryRun = false, now = new Date() } = {}) {
+      checkStatement(s, rules, dayOf(now, tz));
+
+      const run = db.transaction(async (tx) => {
+        const store = createStore(tx, cipher, config, actor);
+        await store.lock();
+        const account = await store.accountId();
+
+        const filesBefore = await store.files(account);
+        const latest = filesBefore.at(-1);
+        if (latest && latest.last4 !== s.accountLast4) throw new StatementRejected("wrong_account");
+        await store.settleStale(account);
+
+        // Which lines are new?
+        const keys = lineIdentities(s.lines).map((id) =>
+          cipher.fingerprint("statement_line:v1", `${rules.account}|${id}`),
+        );
+        const known = await tx
+          .select({ lineKey: statementLines.lineKey, txnDate: statementLines.txnDate })
+          .from(statementLines)
+          .where(
+            and(
+              eq(statementLines.accountId, account),
+              gte(statementLines.txnDate, s.periodStart),
+              lte(statementLines.txnDate, s.periodEnd),
+            ),
+          );
+        const byKey = new Map(s.lines.map((l, i) => [keys[i] as string, l]));
+        checkOverlap(s, byKey, known, filesBefore);
+        const knownKeys = new Set(known.map((k) => k.lineKey));
+        const fresh = s.lines.flatMap((line, i) => {
+          const key = keys[i] as string;
+          return knownKeys.has(key) ? [] : [{ line, key, index: i }];
+        });
+
+        // Which of them are already in the ledger?
+        const startDay = await store.startDay();
+        const entries = await store.unlinkedEntries(
+          account,
+          shiftDay(s.periodStart, -rules.window_days),
+          shiftDay(s.periodEnd, rules.window_days),
+        );
+        const matches = new Map(
+          matchLines(
+            fresh.map(({ line }) => ({ ...line, day: line.date })),
+            entries,
+            { autoDays: rules.auto_match_days, windowDays: rules.window_days },
+          ).map((m) => [m.line, m]),
+        );
+
+        const importId = await store.saveFile(account, s, fresh.length);
+        const report: ImportReport = {
+          periodStart: s.periodStart,
+          periodEnd: s.periodEnd,
+          lastDayPartial: s.lastDayPartial,
+          startDay,
+          counts: {
+            known: s.lines.length - fresh.length,
+            matched: 0,
+            added: 0,
+            held: 0,
+            history: 0,
+            missing: 0,
+          },
+          gaps: [],
+          lines: s.lines.map((l) => ({
+            row: l.row,
+            outcome: "known",
+            history: false,
+            daysApart: null,
+          })),
+        };
+
+        for (const [n, { line, key, index }] of fresh.entries()) {
+          const match = matches.get(n);
+          const entryId = match ? (entries[match.entry]?.id as string) : null;
+          const id = randomUUID();
+          const history = !match && (startDay === null || line.date < startDay);
+          let outcome: Exclude<LineOutcome, "known">;
+          let transactionId: string | null = null;
+          if (match?.certain && entryId) {
+            outcome = "matched";
+            transactionId = entryId;
+            await store.enrichEntry(entryId, line, line);
+          } else if (match) {
+            outcome = "held";
+          } else {
+            outcome = "added";
+            transactionId = await store.addEntry(id, line, line);
+          }
+          await tx.insert(statementLines).values({
+            id,
+            importId,
+            accountId: account,
+            lineKey: key,
+            txnDate: line.date,
+            amountPaise: line.amountPaise,
+            direction: line.direction,
+            refNo: line.refNo,
+            isHistory: history,
+            state: outcome,
+            transactionId,
+            heldDetailsEnc: outcome === "held" ? store.encryptHeld(line) : null,
+          });
+          // An open "not in the statement" question must be closed before a new one is asked.
+          if (entryId) await store.closeAnswered(entryId);
+          if (outcome === "held") {
+            await tx.insert(reviewItems).values({
+              kind: "confirm_match",
+              transactionId: entryId as string,
+              lineId: id,
+            });
+          }
+          report.counts[outcome]++;
+          if (history) report.counts.history++;
+          report.lines[index] = {
+            row: line.row,
+            outcome,
+            history,
+            daysApart: match?.daysApart ?? null,
+          };
+        }
+
+        report.counts.missing = await store.flagMissing(account);
+        report.gaps = coverageGaps(await store.files(account));
+        if (dryRun) throw new DryRun(report);
+        return report;
+      });
+
+      try {
+        return await run;
+      } catch (err) {
+        if (err instanceof DryRun) return err.report;
+        throw err;
+      }
+    },
+
+    async resolve(reviewId, answer, actor) {
+      await db.transaction(async (tx) => {
+        const store = createStore(tx, cipher, config, actor);
+        await store.lock();
+        const account = await store.accountId();
+        await store.settleStale(account);
+        const [item] = await tx.select().from(reviewItems).where(eq(reviewItems.id, reviewId));
+        // Already answered (a second tap, or settled by an edit): nothing left to do.
+        if (!item) throw new LedgerError("not_found");
+        if (item.resolvedAt) return;
+
+        const fits =
+          item.kind === "confirm_match"
+            ? answer === "same" || answer === "separate"
+            : answer === "cash" || answer === "duplicate" || answer === "keep";
+        if (!fits) throw new LedgerError("invalid", "answer");
+
+        if (answer === "same") await store.confirmSame(item);
+        else if (answer === "separate") await store.confirmSeparate(item, "separate");
+        else {
+          if (answer === "cash") {
+            await store.repo.update(item.transactionId, { paymentMethod: "cash" }, actor);
+          } else if (answer === "duplicate") {
+            await store.repo.softDelete(item.transactionId, actor);
+          }
+          await store.close(item, answer);
+        }
+        // "Separate" may leave the entry without a bank line: ask about it now, not next month.
+        await store.flagMissing(account);
+      });
+    },
+  };
+}
