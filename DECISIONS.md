@@ -286,3 +286,12 @@ Payees from a statement are identified by bank name plus UPI ID and never merged
 
 **Why:** The preview is the last chance to notice a wrong file, and payees are what make it readable, so it has to be on the laptop and not in Telegram. Deleting by default means forgetting leaves nothing behind.
 **Trade-off:** Importing needs the laptop and a running API. If the connection drops during the import, the command can't tell whether it was saved; running it again is safe because known lines are ignored.
+
+## D-034 · Review in Telegram, without the bank's names (Stage 2)
+
+**Decision:** `/review` shows one card at a time: open questions first, then entries without a category, oldest first. An answered card turns into the entry itself with its usual Undo and Edit buttons, and the next card comes as a new message. `/status` shows how far the statements reach, missing days, unexplained differences and the number of open questions.
+
+Payees and notes from the bank are never shown in the chat. The API marks a payee as the bank's (`payeeFromBank`), and the bot's API client drops those names, and the notes of every entry that wasn't typed by hand, as soon as a response arrives. Entries from a statement show the date without a time.
+
+**Why:** Telegram stores chats on its servers. Dropping the fields in one place means no screen, present or future, can show them by mistake. Checking only where the entry came from isn't enough: a statement also fills in the payee of matching entries the owner logged without one. Turning the card into the entry makes a wrong tap fixable.
+**Trade-off:** A card for a bank line shows only the amount, day and method, so recognising it may need the laptop (the import preview or `npm run export:local`). A note added in the chat to an entry from a statement is saved but not shown there either.

@@ -124,8 +124,8 @@ export function registerReconcileRoutes(
   app.post("/v1/review/:id/resolve", async (req) => {
     const { id } = parse(idParams, req.params, "id");
     const { answer } = parse(resolveBody, req.body);
-    await reconciler.resolve(id, answer, actorOf(req));
-    return { ok: true };
+    const { changed, transaction } = await reconciler.resolve(id, answer, actorOf(req));
+    return { changed, transaction: transactionDto(transaction) };
   });
 
   app.get("/v1/sources", async () => ({

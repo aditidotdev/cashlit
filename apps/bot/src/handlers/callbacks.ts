@@ -1,6 +1,6 @@
 import type { Bot, Context } from "grammy";
 import { ApiError, type Transaction, type TransactionPatch } from "../api-client";
-import { decode, isBulk, type TxAction } from "../callback-data";
+import { decode, isBulk, isReview, type TxAction } from "../callback-data";
 import {
   categoryKeyboard,
   childCategoryKeyboard,
@@ -9,6 +9,7 @@ import {
 } from "../keyboards";
 import { editPrompt, invalidInputReply, TOAST, transactionText } from "../messages";
 import { handleBulkAction } from "./export";
+import { handleReviewAction } from "./review";
 import { editInPlace, type HandlerDeps, showTransaction } from "./shared";
 
 /**
@@ -24,11 +25,11 @@ export function registerCallbacks(bot: Bot, deps: HandlerDeps): void {
     }
     let toast: string | undefined;
     try {
-      toast = isBulk(action)
-        ? await handleBulkAction(ctx, action, deps)
-        : await handle(ctx, action, deps);
+      if (isBulk(action)) toast = await handleBulkAction(ctx, action, deps);
+      else if (isReview(action)) toast = await handleReviewAction(ctx, action, deps);
+      else toast = await handle(ctx, action, deps);
     } catch (err) {
-      if (isBulk(action)) {
+      if (isBulk(action) || isReview(action)) {
         deps.logger.error({ event: "callback_error", action: action.type, err }, "button failed");
         toast = TOAST.apiDown;
       } else {

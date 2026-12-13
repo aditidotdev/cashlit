@@ -41,7 +41,7 @@ Then send `/start` to your bot.
 
 **Statement layout.** `npm run statement:inspect -- <file>` prints the layout of a bank statement (Excel, CSV or PDF) with names, numbers and amounts masked. `npm run statement:check -- <file>` reads a whole SBI `.xlsx` statement and reports counts only; it saves nothing. Keep statements in `data/inbox/` (git-ignored) and delete them when done.
 
-**Statement import.** With the API running, `npm run statement:import -- data/inbox/FILE.xlsx` shows what would be matched and added, asks, imports, and deletes the file (`--keep` leaves it). Importing the same or an overlapping file again adds nothing twice. Import weekly, fortnightly or monthly, as long as the files together leave no days out.
+**Statement import.** With the API running, `npm run statement:import -- data/inbox/FILE.xlsx` shows what would be matched and added, asks, imports, and deletes the file (`--keep` leaves it). Importing the same or an overlapping file again adds nothing twice. Import weekly, fortnightly or monthly, as long as the files together leave no days out. Then send `/review` in Telegram to answer what the statement left open, and `/status` to see how far your statements reach. Payees from the bank are not shown in the chat; find them in the import preview or with `npm run export:local`.
 
 **Test database.** Integration tests never touch the real ledger. They use `cashlit_test`, and refuse to run against a database whose name doesn't end in `_test`. Create it once, then set `TEST_DATABASE_URL` in `.env`:
 

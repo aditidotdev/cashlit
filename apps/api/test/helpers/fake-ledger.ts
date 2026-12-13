@@ -30,6 +30,7 @@ export function sampleView(over: Partial<TransactionView> = {}): TransactionView
     account: { id: 1, slug: "sbi_savings", label: "SBI savings" },
     category: CATEGORIES[2] as CategoryRef,
     payeeName: null,
+    payeeFromBank: false,
     note: "chai",
     source: "manual",
     refNo: null,
@@ -107,7 +108,10 @@ export function fakeReconcileDeps() {
   const none = { count: 0, totalPaise: 0 };
   const reconciler = {
     importStatement: vi.fn<Reconciler["importStatement"]>(async () => emptyReport),
-    resolve: vi.fn<Reconciler["resolve"]>(async () => {}),
+    resolve: vi.fn<Reconciler["resolve"]>(async () => ({
+      changed: true,
+      transaction: sampleView(),
+    })),
   } satisfies Reconciler;
   const queries = {
     status: vi.fn<ReconcileQueries["status"]>(async () => ({

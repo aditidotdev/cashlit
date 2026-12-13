@@ -29,6 +29,7 @@ export function transactionDto(t: TransactionView) {
     account: { slug: t.account.slug, label: t.account.label },
     category: t.category,
     payeeName: t.payeeName,
+    payeeFromBank: t.payeeFromBank,
     note: t.note,
     source: t.source,
     status: t.status,

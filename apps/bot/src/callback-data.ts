@@ -4,6 +4,8 @@
  * Decoding is strict: anything that doesn't match exactly is ignored.
  */
 
+import { REVIEW_ANSWERS, type ReviewAnswer } from "./api-client";
+
 export const EDIT_FIELDS = ["amount", "note", "date", "dir", "method"] as const;
 export type EditField = (typeof EDIT_FIELDS)[number];
 
@@ -28,9 +30,18 @@ export type BulkAction =
   | { type: "deleteAllNo" }
   | { type: "deleteAllUndo"; batchId: string };
 
-export type Action = TxAction | BulkAction;
+/** Buttons on /review cards. The category ones work like their TxAction twins, then move on. */
+export type ReviewAction =
+  | { type: "reviewAnswer"; reviewId: string; answer: ReviewAnswer }
+  | { type: "reviewCategory"; txId: string; categoryId: number }
+  | { type: "reviewParent"; txId: string; parentId: number }
+  | { type: "reviewBack"; txId: string }
+  | { type: "reviewSkip"; txId: string };
 
-export const isBulk = (a: Action): a is BulkAction => !("txId" in a);
+export type Action = TxAction | BulkAction | ReviewAction;
+
+export const isReview = (a: Action): a is ReviewAction => a.type.startsWith("review");
+export const isBulk = (a: Action): a is BulkAction => !isReview(a) && !("txId" in a);
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const ID = "[1-9][0-9]{0,4}";
@@ -85,6 +96,21 @@ export function encode(action: Action): string {
     case "deleteAllUndo":
       data = `da:undo:${action.batchId}`;
       break;
+    case "reviewAnswer":
+      data = `ra:${action.reviewId}:${action.answer}`;
+      break;
+    case "reviewCategory":
+      data = `rc:${action.txId}:${action.categoryId}`;
+      break;
+    case "reviewParent":
+      data = `rp:${action.txId}:${action.parentId}`;
+      break;
+    case "reviewBack":
+      data = `rb:${action.txId}`;
+      break;
+    case "reviewSkip":
+      data = `rk:${action.txId}`;
+      break;
   }
   if (Buffer.byteLength(data, "utf8") > MAX_BYTES) throw new Error("callback data over 64 bytes");
   return data;
@@ -118,6 +144,24 @@ const patterns: [RegExp, (m: RegExpExecArray) => Action][] = [
   [/^da:yes$/, () => ({ type: "deleteAllYes" })],
   [/^da:no$/, () => ({ type: "deleteAllNo" })],
   [new RegExp(`^da:undo:(${UUID})$`), (m) => ({ type: "deleteAllUndo", batchId: m[1] as string })],
+  [
+    new RegExp(`^ra:(${UUID}):(${REVIEW_ANSWERS.join("|")})$`),
+    (m) => ({
+      type: "reviewAnswer",
+      reviewId: m[1] as string,
+      answer: m[2] as ReviewAnswer,
+    }),
+  ],
+  [
+    new RegExp(`^rc:(${UUID}):(${ID})$`),
+    (m) => ({ type: "reviewCategory", txId: m[1] as string, categoryId: Number(m[2]) }),
+  ],
+  [
+    new RegExp(`^rp:(${UUID}):(${ID})$`),
+    (m) => ({ type: "reviewParent", txId: m[1] as string, parentId: Number(m[2]) }),
+  ],
+  [new RegExp(`^rb:(${UUID})$`), (m) => ({ type: "reviewBack", txId: m[1] as string })],
+  [new RegExp(`^rk:(${UUID})$`), (m) => ({ type: "reviewSkip", txId: m[1] as string })],
 ];
 
 /** Returns the action, or null for anything malformed or unknown. */

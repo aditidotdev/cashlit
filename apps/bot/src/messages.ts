@@ -1,5 +1,13 @@
 import { formatIST } from "@cashlit/shared";
-import type { ApiStatus, Summary, Transaction } from "./api-client";
+import type {
+  ApiStatus,
+  Reconciliation,
+  ReviewAnswer,
+  ReviewCard,
+  SourceStatus,
+  Summary,
+  Transaction,
+} from "./api-client";
 import type { EditField } from "./callback-data";
 
 /**
@@ -7,7 +15,8 @@ import type { EditField } from "./callback-data";
  * user typed can be misread as formatting. Times are shown in IST.
  *
  * Privacy: Telegram keeps chat history on its servers. A confirmation echoes
- * only what the user just typed; summaries (Stage 1 step 8) carry totals only.
+ * only what the user typed here; summaries carry totals only. Payees and notes
+ * from the bank never reach this file: the API client drops them.
  */
 
 const IST = "Asia/Kolkata";
@@ -48,19 +57,20 @@ const clock = new Intl.DateTimeFormat("en-IN", {
   hour12: true,
 });
 
-/** "today, 2:05 pm" / "yesterday, 9:00 am" / "10 Dec, 1:15 pm" / "28 Dec 2025, 8:00 pm" (IST). */
-export function whenLabel(iso: string, now: Date = new Date()): string {
+/** "today" / "yesterday" / "10 Dec" / "28 Dec 2025" (IST). */
+export function dayLabel(iso: string, now: Date = new Date()): string {
   const d = new Date(iso);
   const key = dayKey.format(d);
   const today = dayKey.format(now);
   const yesterday = dayKey.format(new Date(now.getTime() - 86_400_000));
-  let day: string;
-  if (key === today) day = "today";
-  else if (key === yesterday) day = "yesterday";
-  else if (key.slice(0, 4) === today.slice(0, 4)) day = shortDay.format(d);
-  else day = shortDayYear.format(d);
-  return `${day}, ${clock.format(d).toLowerCase()}`;
+  if (key === today) return "today";
+  if (key === yesterday) return "yesterday";
+  return (key.slice(0, 4) === today.slice(0, 4) ? shortDay : shortDayYear).format(d);
 }
+
+/** "today, 2:05 pm" / "yesterday, 9:00 am" / "10 Dec, 1:15 pm" / "28 Dec 2025, 8:00 pm" (IST). */
+export const whenLabel = (iso: string, now: Date = new Date()): string =>
+  `${dayLabel(iso, now)}, ${clock.format(new Date(iso)).toLowerCase()}`;
 
 /** The body of a transaction message, without the status line. */
 function details(t: Transaction, now: Date): string[] {
@@ -71,11 +81,11 @@ function details(t: Transaction, now: Date): string[] {
       ? `${t.amount} ${t.payeeName ? `paid to ${t.payeeName}` : "spent"}`
       : `${t.amount} received${t.payeeName ? ` from ${t.payeeName}` : ""}`;
   const category = t.category ? `${t.category.emoji} ${t.category.name}` : "❔ No category yet";
-  const lines = [
-    money,
-    category,
-    `${methodLabel(t.paymentMethod)} · ${whenLabel(t.occurredAt, now)}`,
-  ];
+  // A statement gives the day, not the time.
+  const fromStatement = t.source === "statement";
+  const when = (fromStatement ? dayLabel : whenLabel)(t.occurredAt, now);
+  const lines = [money, category, `${methodLabel(t.paymentMethod)} · ${when}`];
+  if (fromStatement) lines.push("🏦 From your statement (payee and note aren't shown in chat)");
   if (t.note) lines.push(`📝 ${t.note}`);
   return lines;
 }
@@ -124,6 +134,8 @@ export const HELP_REPLY = [
   "✏️ Edit changes category, amount, method, note, date or in/out",
   "🏷️ Pick category appears when I couldn't guess one",
   "",
+  "/review asks about anything your bank statement left open.",
+  "/status shows how far your statements reach.",
   "/export emails you a CSV of everything.",
   "/delete_all deletes every entry (with undo).",
   "/cancel stops an edit in progress.",
@@ -194,6 +206,7 @@ export const TOAST = {
   undoneFirst: "That entry is undone. Restore it first.",
   reconciled:
     "Your bank statement confirms this entry, so its amount, direction and account can't change.",
+  alreadyAnswered: "Already answered",
   expired: "That button is no longer valid",
   apiDown: "Can't reach Cashlit right now ⚠️",
 } as const;
@@ -222,20 +235,23 @@ const calMonth = new Intl.DateTimeFormat("en-IN", {
 });
 const asDate = (day: string) => new Date(`${day}T00:00:00Z`);
 
+/** "7–13 Dec" / "29 Dec – 4 Jan" / "7 Dec". */
+function dayRange(from: string, to: string): string {
+  const last = calDay.format(asDate(to));
+  if (from === to) return last;
+  return from.slice(0, 7) === to.slice(0, 7)
+    ? `${asDate(from).getUTCDate()}–${last}`
+    : `${calDay.format(asDate(from))} – ${last}`;
+}
+
 /** "Today · Sun, 13 Dec" / "This week · 7–13 Dec" / "This week · 29 Dec – 4 Jan" / "December 2026". */
 export function periodTitle(s: Pick<Summary, "period" | "firstDay" | "lastDay">): string {
   const first = asDate(s.firstDay);
-  const last = asDate(s.lastDay);
   switch (s.period) {
     case "today":
       return `Today · ${calWeekday.format(first)}`;
-    case "week": {
-      const sameMonth = s.firstDay.slice(0, 7) === s.lastDay.slice(0, 7);
-      const range = sameMonth
-        ? `${first.getUTCDate()}–${calDay.format(last)}`
-        : `${calDay.format(first)} – ${calDay.format(last)}`;
-      return `This week · ${range}`;
-    }
+    case "week":
+      return `This week · ${dayRange(s.firstDay, s.lastDay)}`;
     case "month":
       return calMonth.format(first);
   }
@@ -313,3 +329,103 @@ export const restoredAllText = (count: number) =>
   count === 0 ? "Nothing to restore: already restored." : `↩️ Restored ${entries(count)}.`;
 export const DELETE_ALL_CANCELLED = "Cancelled. Nothing was deleted.";
 export const DELETE_ALL_EXPIRED = "That confirmation expired. Send /delete_all again.";
+
+// ---------------------------------------------------------------------------
+// /review and /status
+// ---------------------------------------------------------------------------
+
+export function reviewText(remaining: number, card: ReviewCard, now: Date = new Date()): string {
+  const lines = [`🔎 ${remaining} to review`, ""];
+  const entry = details(card.transaction, now);
+  switch (card.type) {
+    case "confirm_match": {
+      const { amount, direction, date } = card.line;
+      lines.push(
+        "Is this the same payment?",
+        "",
+        "You logged:",
+        ...entry,
+        "",
+        `Your bank shows: ${amount} ${direction === "debit" ? "out" : "in"} on ${calDay.format(asDate(date))}`,
+      );
+      break;
+    }
+    case "not_in_statement":
+      lines.push("This isn't in your bank statement:", "", ...entry);
+      break;
+    case "needs_category":
+      lines.push(...entry, "", "Pick a category:");
+      break;
+  }
+  return lines.join("\n");
+}
+
+export const reviewDoneText = (skippedSome: boolean): string =>
+  skippedSome
+    ? "✅ That was the last one. Anything you skipped comes back with /review."
+    : "✅ Nothing to review.";
+
+const ANSWERED: Record<ReviewAnswer, string> = {
+  same: "Same payment: counted once.",
+  separate: "Two separate payments: both are counted. This is the one you logged:",
+  cash: "Changed to cash.",
+  duplicate: "Removed as a duplicate.",
+  keep: "Kept. I won't ask about it again.",
+};
+export const REVIEW_ANSWER_TOAST: Record<ReviewAnswer, string> = {
+  same: "Linked ✅",
+  separate: "Kept as two ✅",
+  cash: "Changed to cash ✅",
+  duplicate: "Undone ↩️",
+  keep: "Kept ✅",
+};
+
+/** What an answered card turns into: the answer, then the entry as it is now. */
+export const answeredText = (answer: ReviewAnswer, t: Transaction, now?: Date): string =>
+  `${ANSWERED[answer]}\n\n${transactionText(t, now)}`;
+
+export const REVIEW_API_DOWN = SUMMARY_API_DOWN;
+export const REVIEW_NEXT_FAILED =
+  "That's saved, but I couldn't load the next one ⚠️ Send /review to go on.";
+
+const SOURCE_LABELS: Record<string, string> = {
+  sms: "SMS",
+  email: "Email",
+  notification: "Google Pay",
+};
+
+export function statusText(
+  r: Reconciliation,
+  toReview: number,
+  sources: readonly SourceStatus[],
+  now: Date = new Date(),
+): string {
+  const lines = ["📊 Status", ""];
+  if (r.lastImportAt === null || r.coveredUpTo === null) {
+    lines.push("🏦 No statement imported yet.");
+  } else {
+    lines.push(
+      `🏦 Last import: ${whenLabel(r.lastImportAt, now)}`,
+      `Covered up to ${calDay.format(asDate(r.coveredUpTo))}`,
+    );
+    for (const g of r.gaps) lines.push(`⚠️ No statement for ${dayRange(g.from, g.to)}`);
+    const { all, undone, held, missing } = r.unexplained;
+    if (all.count === 0) lines.push("✅ No unexplained differences");
+    else {
+      lines.push(`⚠️ Unexplained: ${all.count} (${all.total})`);
+      if (held.count > 0) lines.push(`• ${held.count} might match an entry you logged`);
+      if (missing.count > 0) lines.push(`• ${missing.count} you logged, not in the statement`);
+      if (undone.count > 0) lines.push(`• ${undone.count} in the statement, but undone here`);
+    }
+  }
+  lines.push("", toReview === 0 ? "🔎 Nothing to review" : `🔎 ${toReview} to review: /review`);
+
+  const off = sources.filter((s) => !s.enabled).map((s) => SOURCE_LABELS[s.source] ?? s.source);
+  const live = sources.filter((s) => s.enabled && s.source in SOURCE_LABELS);
+  for (const s of live) {
+    const seen = s.lastSeenAt ? `last seen ${whenLabel(s.lastSeenAt, now)}` : "nothing yet";
+    lines.push(`📡 ${SOURCE_LABELS[s.source]}: ${seen}`);
+  }
+  if (off.length > 0) lines.push(`Not set up: ${off.join(", ")}`);
+  return lines.join("\n");
+}

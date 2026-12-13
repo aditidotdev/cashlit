@@ -22,6 +22,12 @@ describe("callback data", () => {
     { type: "deleteAllYes" },
     { type: "deleteAllNo" },
     { type: "deleteAllUndo", batchId: TX },
+    { type: "reviewAnswer", reviewId: TX, answer: "same" },
+    { type: "reviewAnswer", reviewId: TX, answer: "duplicate" },
+    { type: "reviewCategory", txId: TX, categoryId: 32_767 },
+    { type: "reviewParent", txId: TX, parentId: 1 },
+    { type: "reviewBack", txId: TX },
+    { type: "reviewSkip", txId: TX },
   ];
 
   it.each(actions.map((a) => [a.type, a] as const))("%s round-trips", (_t, action) => {
@@ -51,6 +57,9 @@ describe("callback data", () => {
     `u:${TX}:extra`,
     `U:${TX}`,
     `ef:${TX}:delete`,
+    `ra:${TX}:maybe`,
+    `rc:${TX}:0`,
+    `rk:${TX}:1`,
     `cs:${TX}:0`,
     `cs:${TX}:-1`,
     `cs:${TX}:123456`,

@@ -22,7 +22,7 @@ const categorySchema = z.object({
 });
 export type Category = z.infer<typeof categorySchema>;
 
-const transactionSchema = z.object({
+const apiTransactionSchema = z.object({
   id: z.string(),
   amountPaise: z.number().int(),
   amount: z.string(),
@@ -32,10 +32,23 @@ const transactionSchema = z.object({
   account: z.object({ slug: z.string(), label: z.string() }),
   category: categorySchema.nullable(),
   payeeName: z.string().nullable(),
+  payeeFromBank: z.boolean(),
   note: z.string().nullable(),
+  source: z.enum(["manual", "statement", "sms", "email", "notification"]),
   status: z.enum(["confirmed", "unconfirmed"]),
   deleted: z.boolean(),
 });
+
+/**
+ * Telegram keeps chats on its servers, so what the bank says about people is
+ * dropped here, on arrival: no message can show it by mistake. What the owner
+ * typed in this chat stays.
+ */
+const transactionSchema = apiTransactionSchema.transform(({ payeeFromBank, ...t }) => ({
+  ...t,
+  payeeName: payeeFromBank || t.source !== "manual" ? null : t.payeeName,
+  note: t.source !== "manual" ? null : t.note,
+}));
 export type Transaction = z.infer<typeof transactionSchema>;
 
 const savedSchema = z.object({
@@ -79,6 +92,53 @@ const savedEmailSchema = z.object({ email: z.string() });
 const exportSentSchema = z.object({ rows: z.number().int(), to: z.string() });
 const countSchema = z.object({ count: z.number().int() });
 const deletedAllSchema = z.object({ batchId: z.string(), count: z.number().int() });
+
+const DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+export const REVIEW_ANSWERS = ["same", "separate", "cash", "duplicate", "keep"] as const;
+export type ReviewAnswer = (typeof REVIEW_ANSWERS)[number];
+
+const reviewCardSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("confirm_match"),
+    id: z.string(),
+    line: z.object({ date: DAY, direction: z.enum(["debit", "credit"]), amount: z.string() }),
+    transaction: transactionSchema,
+  }),
+  z.object({
+    type: z.literal("not_in_statement"),
+    id: z.string(),
+    transaction: transactionSchema,
+  }),
+  z.object({ type: z.literal("needs_category"), transaction: transactionSchema }),
+]);
+export type ReviewCard = z.infer<typeof reviewCardSchema>;
+const nextReviewSchema = z.object({
+  remaining: z.number().int(),
+  card: reviewCardSchema.nullable(),
+});
+export type NextReview = z.infer<typeof nextReviewSchema>;
+
+const tallySchema = z.object({ count: z.number().int(), total: z.string() });
+const reconciliationSchema = z.object({
+  lastImportAt: z.string().nullable(),
+  coveredUpTo: DAY.nullable(),
+  gaps: z.array(z.object({ from: DAY, to: DAY })),
+  unexplained: z.object({
+    undone: tallySchema,
+    held: tallySchema,
+    missing: tallySchema,
+    all: tallySchema,
+  }),
+});
+export type Reconciliation = z.infer<typeof reconciliationSchema>;
+
+const sourcesSchema = z.object({
+  sources: z.array(
+    z.object({ source: z.string(), enabled: z.boolean(), lastSeenAt: z.string().nullable() }),
+  ),
+});
+export type SourceStatus = z.infer<typeof sourcesSchema>["sources"][number];
+
 export type SummaryPeriod = Summary["period"];
 
 export type QuickLogResult =
@@ -119,6 +179,15 @@ export interface ApiClient {
   countTransactions(): Promise<number>;
   deleteAll(): Promise<{ batchId: string; count: number }>;
   restoreAll(batchId: string): Promise<{ count: number }>;
+  /** The next question or uncategorised entry. `after` is the entry just skipped or filed. */
+  nextReview(after?: string): Promise<NextReview>;
+  /** changed = false if the question was already answered. */
+  resolveReview(
+    id: string,
+    answer: ReviewAnswer,
+  ): Promise<{ changed: boolean; transaction: Transaction }>;
+  getReconciliation(): Promise<Reconciliation>;
+  getSources(): Promise<SourceStatus[]>;
 }
 
 /** Any failure talking to the API. `code` is the API's error code (e.g. "not_found", "deleted"). */
@@ -272,5 +341,16 @@ export function createApiClient(opts: {
       (await request("GET", "/v1/transactions/count", countSchema)).count,
     deleteAll: () => request("POST", "/v1/delete-all", deletedAllSchema, { confirm: "DELETE ALL" }),
     restoreAll: (batchId) => request("POST", "/v1/restore-all", countSchema, { batchId }),
+
+    nextReview: (after) =>
+      request(
+        "GET",
+        `/v1/review/next${after ? `?after=${encodeURIComponent(after)}` : ""}`,
+        nextReviewSchema,
+      ),
+    resolveReview: (id, answer) =>
+      request("POST", `/v1/review/${encodeURIComponent(id)}/resolve`, changedSchema, { answer }),
+    getReconciliation: () => request("GET", "/v1/reconciliation", reconciliationSchema),
+    getSources: async () => (await request("GET", "/v1/sources", sourcesSchema)).sources,
   };
 }

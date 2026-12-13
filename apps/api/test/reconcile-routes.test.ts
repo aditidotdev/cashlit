@@ -195,7 +195,10 @@ describe("review", () => {
   it("passes the answer on, and refuses unknown ones", async () => {
     const { app, reconciler } = setup();
     const url = `/v1/review/${REVIEW_ID}/resolve`;
-    expect((await post(app, url, { answer: "same" })).json()).toEqual({ ok: true });
+    expect((await post(app, url, { answer: "same" })).json()).toMatchObject({
+      changed: true,
+      transaction: { id: TX_ID },
+    });
     expect(reconciler.resolve).toHaveBeenCalledWith(REVIEW_ID, "same", "script");
     expect((await post(app, url, { answer: "maybe" })).statusCode).toBe(400);
     reconciler.resolve.mockRejectedValue(new LedgerError("not_found"));

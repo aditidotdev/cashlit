@@ -86,6 +86,8 @@ export interface TransactionView {
   account: { id: number; slug: string; label: string };
   category: CategoryRef | null;
   payeeName: string | null;
+  /** The name is the bank's, not typed by the owner: it must not be shown in a chat. */
+  payeeFromBank: boolean;
   note: string | null;
   source: Source;
   refNo: string | null;
@@ -317,6 +319,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
           parentId: categories.parentId,
         },
         payeeNameEnc: payees.displayNameEnc,
+        payeeHash: payees.nameHash,
       })
       .from(transactions)
       .innerJoin(accounts, eq(accounts.id, transactions.accountId))
@@ -328,6 +331,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
 
   function toView(row: ViewRow): TransactionView {
     const t = row.t;
+    const payeeName = row.payeeNameEnc ? cipher.decrypt(row.payeeNameEnc, PURPOSE.payeeName) : null;
     return {
       id: t.id,
       amountPaise: t.amountPaise,
@@ -336,7 +340,9 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
       paymentMethod: t.paymentMethod,
       account: row.account,
       category: row.category,
-      payeeName: row.payeeNameEnc ? cipher.decrypt(row.payeeNameEnc, PURPOSE.payeeName) : null,
+      payeeName,
+      // Only typed payees are keyed by their name alone (see payeeIdFor and bankPayeeIdFor).
+      payeeFromBank: payeeName !== null && row.payeeHash !== cipher.nameHash(payeeName),
       note: t.noteEnc ? cipher.decrypt(t.noteEnc, PURPOSE.note) : null,
       source: t.source,
       refNo: t.refNo,

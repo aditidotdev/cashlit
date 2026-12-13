@@ -567,6 +567,41 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
       expect(status.lastImportAt).toBeInstanceOf(Date);
     });
 
+    it("marks payees that came from the bank, also on entries the owner logged", async () => {
+      const blank = await log(5, 80);
+      const typed = await log(6, 90, { payeeName: "Rohit K" });
+      const bank = { payee: "ROHIT K", upiId: null };
+      await load(
+        bankAccount([
+          ["2026-11-05", -80, bank],
+          ["2026-11-06", -90, bank],
+          ["2026-11-07", -100, bank],
+        ]).file("2026-11-01", "2026-11-10"),
+      );
+      expect(await repo.get(blank.id)).toMatchObject({
+        source: "manual",
+        payeeName: "ROHIT K",
+        payeeFromBank: true,
+      });
+      expect(await repo.get(typed.id)).toMatchObject({
+        payeeName: "Rohit K",
+        payeeFromBank: false,
+      });
+      const added = (await active()).find((t) => t.source === "statement");
+      expect(added?.payeeFromBank).toBe(true);
+    });
+
+    it("returns the entry with an answer, and says when it was already answered", async () => {
+      const entry = await log(5, 80);
+      await load(bankAccount([["2026-11-02", -10]]).file("2026-11-01", "2026-11-20"));
+      const [item] = await openItems();
+      const id = item?.id as string;
+      const first = await reconciler.resolve(id, "duplicate", "bot");
+      expect(first).toMatchObject({ changed: true, transaction: { id: entry.id } });
+      expect(first.transaction.deletedAt).toBeInstanceOf(Date);
+      expect((await reconciler.resolve(id, "keep", "bot")).changed).toBe(false);
+    });
+
     it("counts a bank line as unexplained once its entry is undone", async () => {
       const entry = await log(5, 80);
       await load(bankAccount([["2026-11-05", -80]]).file("2026-11-01", "2026-11-10"));

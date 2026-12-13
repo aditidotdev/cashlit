@@ -5,16 +5,20 @@ import {
   START_REPLY_API_DOWN,
   SUMMARY_API_DOWN,
   startReply,
+  statusText,
   summaryText,
 } from "../messages";
+import { handleReviewCommand } from "./review";
 import type { HandlerDeps } from "./shared";
 
-/** Commands available in Stage 1 so far (also registered with setMyCommands). */
+/** Every command (also registered with setMyCommands). */
 export const COMMANDS = [
   { command: "start", description: "Check that Cashlit is running" },
   { command: "today", description: "Today's totals by category" },
   { command: "week", description: "This week's totals (Mon–Sun)" },
   { command: "month", description: "This month's totals" },
+  { command: "review", description: "Answer open questions, one at a time" },
+  { command: "status", description: "Statement coverage and open questions" },
   { command: "export", description: "Email yourself a CSV of everything" },
   { command: "delete_all", description: "Delete every entry (with undo)" },
   { command: "help", description: "How to log expenses" },
@@ -47,6 +51,22 @@ export function registerCommands(bot: Bot, deps: HandlerDeps): void {
       }
     });
   }
+
+  bot.command("review", (ctx) => handleReviewCommand(ctx, deps));
+
+  bot.command("status", async (ctx) => {
+    try {
+      // One after the other: looking for open questions can settle some of them.
+      const { remaining } = await deps.api.nextReview();
+      const reconciliation = await deps.api.getReconciliation();
+      const sources = await deps.api.getSources();
+      await ctx.reply(statusText(reconciliation, remaining, sources, deps.now()));
+      log.info({ event: "status_sent", remaining }, "status sent");
+    } catch (err) {
+      log.error({ event: "status_api_error", err }, "status failed");
+      await ctx.reply(SUMMARY_API_DOWN);
+    }
+  });
 
   bot.command("help", async (ctx) => {
     await ctx.reply(HELP_REPLY);

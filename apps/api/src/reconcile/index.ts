@@ -4,7 +4,7 @@ import type { AppConfig } from "../config";
 import type { FieldCipher } from "../crypto";
 import type { Db } from "../db/client";
 import { reviewItems, statementLines } from "../db/schema";
-import { type Actor, LedgerError } from "../ledger/repo";
+import { type Actor, LedgerError, type TransactionView } from "../ledger/repo";
 import {
   checkStatement,
   lineIdentities,
@@ -51,7 +51,12 @@ export interface Reconciler {
     actor: Actor,
     options?: { dryRun?: boolean; now?: Date },
   ): Promise<ImportReport>;
-  resolve(reviewId: string, answer: Answer, actor: Actor): Promise<void>;
+  /** Returns the entry the question was about; changed = false if it was already answered. */
+  resolve(
+    reviewId: string,
+    answer: Answer,
+    actor: Actor,
+  ): Promise<{ changed: boolean; transaction: TransactionView }>;
 }
 
 /** Thrown to undo a dry run; carries the report out of the transaction. */
@@ -225,7 +230,7 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
     },
 
     async resolve(reviewId, answer, actor) {
-      await db.transaction(async (tx) => {
+      return db.transaction(async (tx) => {
         const store = createStore(tx, cipher, config, actor);
         await store.lock();
         const account = await store.accountId();
@@ -233,7 +238,12 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
         const [item] = await tx.select().from(reviewItems).where(eq(reviewItems.id, reviewId));
         // Already answered (a second tap, or settled by an edit): nothing left to do.
         if (!item) throw new LedgerError("not_found");
-        if (item.resolvedAt) return;
+        const entry = async () => {
+          const t = await store.repo.get(item.transactionId);
+          if (!t) throw new LedgerError("not_found");
+          return t;
+        };
+        if (item.resolvedAt) return { changed: false, transaction: await entry() };
 
         const fits =
           item.kind === "confirm_match"
@@ -253,6 +263,7 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
         }
         // "Separate" may leave the entry without a bank line: ask about it now, not next month.
         await store.flagMissing(account);
+        return { changed: true, transaction: await entry() };
       });
     },
   };

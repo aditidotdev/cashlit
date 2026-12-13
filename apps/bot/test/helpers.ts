@@ -11,6 +11,7 @@ export const STRANGER = 222222222;
 export const TOKEN = "123456789:AAFakeFakeFakeFakeFakeFakeFakeFake12";
 export const NOW = new Date("2026-12-13T08:30:00Z"); // Sun 13 Dec 2026, 14:00 IST
 export const TX = "0b6c5a3e-6f1d-4c1e-9a43-1f2d3c4b5a69";
+export const NONE = { count: 0, total: "₹0" };
 export const BATCH = "5d0e7c1a-2b3c-4d5e-8f90-a1b2c3d4e5f6";
 
 export const botInfo = {
@@ -51,6 +52,7 @@ export function tx(over: Partial<Transaction> = {}): Transaction {
     category: CATEGORIES[2] as Category,
     payeeName: null,
     note: "chai",
+    source: "manual",
     status: "confirmed",
     deleted: false,
     ...over,
@@ -107,6 +109,18 @@ export function fakeApi(over: Partial<ApiClient> = {}) {
     countTransactions: vi.fn<ApiClient["countTransactions"]>(async () => 3),
     deleteAll: vi.fn<ApiClient["deleteAll"]>(async () => ({ batchId: BATCH, count: 3 })),
     restoreAll: vi.fn<ApiClient["restoreAll"]>(async () => ({ count: 3 })),
+    nextReview: vi.fn<ApiClient["nextReview"]>(async () => ({ remaining: 0, card: null })),
+    resolveReview: vi.fn<ApiClient["resolveReview"]>(async () => ({
+      changed: true,
+      transaction: tx(),
+    })),
+    getReconciliation: vi.fn<ApiClient["getReconciliation"]>(async () => ({
+      lastImportAt: null,
+      coveredUpTo: null,
+      gaps: [],
+      unexplained: { undone: NONE, held: NONE, missing: NONE, all: NONE },
+    })),
+    getSources: vi.fn<ApiClient["getSources"]>(async () => []),
     ...(spied as Record<string, never>),
   };
 }

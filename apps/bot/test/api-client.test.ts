@@ -62,6 +62,7 @@ describe("api client: ledger calls", () => {
     account: { slug: "sbi_savings", label: "SBI savings" },
     category: null,
     payeeName: null,
+    payeeFromBank: false,
     note: "chai",
     source: "manual",
     status: "unconfirmed",

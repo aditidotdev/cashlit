@@ -22,7 +22,7 @@ export function isNotModified(err: unknown): boolean {
 export async function editInPlace(
   ctx: Context,
   text: string,
-  keyboard: InlineKeyboard,
+  keyboard?: InlineKeyboard,
 ): Promise<void> {
   try {
     await ctx.editMessageText(text, { reply_markup: keyboard });
