@@ -1,0 +1,212 @@
+import { and, asc, eq, isNull, max, sql } from "drizzle-orm";
+import type { AppConfig } from "../config";
+import { SOURCES, type SourceName } from "../config/ingestion";
+import type { FieldCipher } from "../crypto";
+import type { Db } from "../db/client";
+import { reviewItems, statementImports, statementLines, transactions } from "../db/schema";
+import { sumToPaise } from "../ledger/money";
+import type { TransactionView } from "../ledger/repo";
+import { coverageGaps, coveredUpTo, type DayRange } from "./coverage";
+import type { Day } from "./days";
+import { createStore } from "./store";
+
+export interface Tally {
+  count: number;
+  totalPaise: number;
+}
+
+/** How far the ledger and the bank agree. All zero in `unexplained` = fully reconciled. */
+export interface ReconciliationStatus {
+  lastImportAt: Date | null;
+  coveredUpTo: Day | null;
+  gaps: DayRange[];
+  unexplained: {
+    /** Bank lines whose entry was undone. */
+    undone: Tally;
+    /** Bank lines waiting for "same payment?". */
+    held: Tally;
+    /** Entries the bank doesn't show, not answered yet. */
+    missing: Tally;
+  };
+}
+
+export type ReviewCard =
+  | {
+      type: "confirm_match";
+      id: string;
+      /** No payee here: what the bank says about people stays out of the chat. */
+      line: { date: Day; direction: "debit" | "credit"; amountPaise: number };
+      transaction: TransactionView;
+    }
+  | { type: "not_in_statement"; id: string; transaction: TransactionView }
+  | { type: "needs_category"; transaction: TransactionView };
+
+export interface NextReview {
+  /** Cards left, this one included. */
+  remaining: number;
+  card: ReviewCard | null;
+}
+
+export interface SourceStatus {
+  source: SourceName;
+  enabled: boolean;
+  lastSeenAt: Date | null;
+}
+
+export interface ReconcileQueries {
+  status(): Promise<ReconciliationStatus>;
+  /**
+   * The next thing to answer: open questions first, then entries without a
+   * category, oldest first. `after` is the entry just skipped.
+   */
+  nextReview(after?: string): Promise<NextReview>;
+  sources(): Promise<SourceStatus[]>;
+}
+
+const tally = {
+  count: sql<string>`count(*)`,
+  total: sql<string | null>`sum(${transactions.amountPaise})`,
+};
+const toTally = (row: { count: string; total: string | null } | undefined): Tally => ({
+  count: Number(row?.count ?? 0),
+  totalPaise: sumToPaise(row?.total ?? null),
+});
+
+export function createReconcileQueries(
+  db: Db,
+  cipher: FieldCipher,
+  config: AppConfig,
+): ReconcileQueries {
+  return {
+    async status() {
+      return db.transaction(async (tx) => {
+        const store = createStore(tx, cipher, config, "system");
+        const account = await store.accountId();
+        const files = await store.files(account);
+        const [latest] = await tx
+          .select({ at: max(statementImports.createdAt) })
+          .from(statementImports);
+        const [undone] = await tx
+          .select(tally)
+          .from(statementLines)
+          .innerJoin(transactions, eq(transactions.id, statementLines.transactionId))
+          .where(sql`${transactions.deletedAt} is not null`);
+        const [held] = await tx
+          .select({
+            count: sql<string>`count(*)`,
+            total: sql<string | null>`sum(${statementLines.amountPaise})`,
+          })
+          .from(statementLines)
+          .where(eq(statementLines.state, "held"));
+        const [missing] = await tx
+          .select(tally)
+          .from(reviewItems)
+          .innerJoin(transactions, eq(transactions.id, reviewItems.transactionId))
+          .where(
+            and(
+              eq(reviewItems.kind, "not_in_statement"),
+              isNull(reviewItems.resolvedAt),
+              isNull(transactions.deletedAt),
+            ),
+          );
+        return {
+          lastImportAt: latest?.at ?? null,
+          coveredUpTo: coveredUpTo(files),
+          gaps: coverageGaps(files),
+          unexplained: {
+            undone: toTally(undone),
+            held: toTally(held),
+            missing: toTally(missing),
+          },
+        };
+      });
+    },
+
+    async nextReview(after) {
+      return db.transaction(async (tx) => {
+        const store = createStore(tx, cipher, config, "system");
+        await store.lock();
+        await store.settleStale(await store.accountId());
+
+        const open = await tx
+          .select({ item: reviewItems, line: statementLines })
+          .from(reviewItems)
+          .innerJoin(transactions, eq(transactions.id, reviewItems.transactionId))
+          .leftJoin(statementLines, eq(statementLines.id, reviewItems.lineId))
+          .where(and(isNull(reviewItems.resolvedAt), isNull(transactions.deletedAt)))
+          .orderBy(asc(transactions.occurredAt), asc(reviewItems.id));
+
+        const skipped = after ? await store.repo.get(after) : null;
+        const uncategorised = await tx
+          .select({ id: transactions.id })
+          .from(transactions)
+          .leftJoin(statementLines, eq(statementLines.transactionId, transactions.id))
+          .where(
+            and(
+              isNull(transactions.deletedAt),
+              isNull(transactions.categoryId),
+              sql`${statementLines.isHistory} is not true`,
+              sql`not exists (select 1 from ${reviewItems} r
+                  where r.transaction_id = "transactions"."id" and r.resolved_at is null)`,
+              skipped
+                ? sql`(${transactions.occurredAt}, ${transactions.id}) >
+                    (${skipped.occurredAt.toISOString()}::timestamptz, ${skipped.id}::uuid)`
+                : undefined,
+            ),
+          )
+          .orderBy(asc(transactions.occurredAt), asc(transactions.id));
+
+        const remaining = open.length + uncategorised.length;
+        const view = async (id: string) => {
+          const t = await store.repo.get(id);
+          if (!t) throw new Error("review entry vanished");
+          return t;
+        };
+        const [question] = open;
+        if (question) {
+          const { item, line } = question;
+          const transaction = await view(item.transactionId);
+          if (!line)
+            return { remaining, card: { type: "not_in_statement", id: item.id, transaction } };
+          return {
+            remaining,
+            card: {
+              type: "confirm_match",
+              id: item.id,
+              line: {
+                date: line.txnDate,
+                direction: line.direction,
+                amountPaise: line.amountPaise,
+              },
+              transaction,
+            },
+          };
+        }
+        const [next] = uncategorised;
+        if (!next) return { remaining, card: null };
+        return { remaining, card: { type: "needs_category", transaction: await view(next.id) } };
+      });
+    },
+
+    async sources() {
+      const seen = new Map<SourceName, Date | null>(
+        (
+          await db
+            .select({ source: transactions.source, at: max(transactions.createdAt) })
+            .from(transactions)
+            .groupBy(transactions.source)
+        ).map((r) => [r.source, r.at]),
+      );
+      // A statement without new lines still counts as heard from the bank.
+      const [file] = await db
+        .select({ at: max(statementImports.createdAt) })
+        .from(statementImports);
+      seen.set("statement", file?.at ?? null);
+      return SOURCES.map((source) => ({
+        source,
+        enabled: config.ingestion.sources[source].enabled,
+        lastSeenAt: seen.get(source) ?? null,
+      }));
+    },
+  };
+}

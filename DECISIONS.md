@@ -273,3 +273,16 @@ Payees from a statement are identified by bank name plus UPI ID and never merged
 
 **Why:** Both possible mistakes are bad. A wrong link hides a payment, a missed link counts it twice. So only strong evidence links silently, and the total counts a held line once until it's answered. Same-day pairs go first because daily equal payments (tea, bus) would otherwise shift by a day to squeeze in one more pair. The bank cuts names to about 8 characters, so "ROHIT K" alone can't identify a person.
 **Trade-off:** Two different payments of the same amount a day apart can be linked to each other. Totals stay right, but the bank's payee may land on the wrong one. An import of 650 lines takes about 4 seconds because each entry goes through the normal audited write path; that's fine for a weekly command.
+
+## D-033 · Importing a statement: a laptop command that previews, asks, then deletes the file (Stage 2)
+
+**Decision:** `npm run statement:import -- <file>` is the only way to import. It runs the Python parser, sends the fields to the API as a dry run, shows the result in the terminal, and imports only on "y". After a successful import it deletes the file (`--keep` leaves it). On "n" or any error nothing is saved and the file stays. It refuses to run without a terminal.
+
+- The file password is typed without echo, passed to the parser on stdin, and never stored, logged or put in an argument.
+- Payees are shown in that terminal table only. Control characters are stripped from bank text first, so it can't send escape codes to the terminal.
+- The API accepts statements at `POST /v1/statements/import` with strict validation and a 1 MB limit on that route only. A refused file gives `422 statement_rejected` with a reason code and row or day; values are never echoed or logged.
+- `GET /v1/reconciliation`, `GET /v1/review/next`, `POST /v1/review/:id/resolve` and `GET /v1/sources` serve the bot. The match card carries only the bank's date, direction and amount.
+- Changes made by the command are audited as actor `script`.
+
+**Why:** The preview is the last chance to notice a wrong file, and payees are what make it readable, so it has to be on the laptop and not in Telegram. Deleting by default means forgetting leaves nothing behind.
+**Trade-off:** Importing needs the laptop and a running API. If the connection drops during the import, the command can't tell whether it was saved; running it again is safe because known lines are ignored.

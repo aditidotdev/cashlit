@@ -46,10 +46,11 @@ export const idParams = z.object({ id: z.string().regex(UUID) });
 const writeActors = [
   "bot",
   "dashboard",
+  "script",
 ] as const satisfies readonly (typeof AUDIT_ACTORS)[number][];
 const actorHeader = z.enum(writeActors).optional();
 
-/** Who is making the change, for the audit log: `x-cashlit-actor: bot | dashboard`, default `api`. */
+/** Who is making the change, for the audit log: `x-cashlit-actor: bot | dashboard | script`, default `api`. */
 export function actorOf(req: FastifyRequest): (typeof AUDIT_ACTORS)[number] {
   return parse(actorHeader, req.headers["x-cashlit-actor"], "x-cashlit-actor") ?? "api";
 }

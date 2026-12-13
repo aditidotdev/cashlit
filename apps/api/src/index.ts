@@ -8,6 +8,8 @@ import { createQuickLogParser } from "./ledger/quicklog";
 import { createLedgerRepo } from "./ledger/repo";
 import { syncReferenceData } from "./ledger/sync";
 import { createGmailMailer } from "./mailer";
+import { createReconciler } from "./reconcile";
+import { createReconcileQueries } from "./reconcile/queries";
 import { createSettingsRepo } from "./settings";
 import { createStatusRepo } from "./status";
 
@@ -41,6 +43,10 @@ const app = buildApp({
     parseQuickLog: createQuickLogParser(config),
   },
   exports: { settings: createSettingsRepo(db, cipher), mailer },
+  reconcile: {
+    reconciler: createReconciler(db, cipher, config),
+    queries: createReconcileQueries(db, cipher, config),
+  },
 });
 
 async function shutdown(signal: string) {

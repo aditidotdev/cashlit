@@ -6,6 +6,7 @@ import { LedgerError } from "../src/ledger/repo";
 import {
   fakeExportDeps,
   fakeLedgerDeps,
+  fakeReconcileDeps,
   fakeRepo,
   NOW,
   sampleView,
@@ -32,6 +33,7 @@ function setup(repo = fakeRepo()) {
     statusRepo: { getStatus: async () => ({ schemaVersion: "2", dbTime: NOW }) },
     ledger: fakeLedgerDeps(repo),
     exports: fakeExportDeps(),
+    reconcile: fakeReconcileDeps(),
   });
   return { app, repo, logs };
 }
@@ -164,7 +166,7 @@ describe("POST /v1/quick-log", () => {
       "POST",
       "/v1/quick-log",
       { text: "250 chai" },
-      { "x-cashlit-actor": "script" },
+      { "x-cashlit-actor": "system" },
     );
     expect(res.json()).toEqual({ error: "invalid", field: "x-cashlit-actor" });
     expect(repo.create).not.toHaveBeenCalled();

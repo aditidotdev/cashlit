@@ -27,6 +27,7 @@
     "whoami": "tsx scripts/whoami.ts",
     "statement:inspect": "uv run --project services/parser --locked --group inspect python -m cashlit_parser.statement.inspect",
     "statement:check": "uv run --project services/parser --locked python -m cashlit_parser.statement",
+    "statement:import": "tsx scripts/statement-import.ts",
     "test:py": "cd services/parser && uv run --group inspect pytest",
     "lint:py": "cd services/parser && uv run --group inspect ruff check . && uv run --group inspect ruff format --check ."
   },

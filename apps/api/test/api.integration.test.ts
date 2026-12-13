@@ -10,6 +10,8 @@ import { createQuickLogParser } from "../src/ledger/quicklog";
 import { createLedgerRepo } from "../src/ledger/repo";
 import { syncReferenceData } from "../src/ledger/sync";
 import type { ExportEmail, Mailer } from "../src/mailer";
+import { createReconciler } from "../src/reconcile";
+import { createReconcileQueries } from "../src/reconcile/queries";
 import { createSettingsRepo } from "../src/settings";
 import { createStatusRepo } from "../src/status";
 import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
@@ -46,6 +48,10 @@ describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
         now: () => NOW,
       },
       exports: { settings: createSettingsRepo(conn.db, cipher), mailer },
+      reconcile: {
+        reconciler: createReconciler(conn.db, cipher, config),
+        queries: createReconcileQueries(conn.db, cipher, config),
+      },
     });
   });
   afterAll(async () => {

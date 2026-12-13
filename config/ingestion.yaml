@@ -1,0 +1,9 @@
+# Where transactions can come from. Loaded by apps/api/src/config/ingestion.ts.
+# A source that isn't enabled shows as "not set up" in /status.
+sources:
+  manual: { enabled: true }
+  statement: { enabled: true }
+  # Stage 2B, once bank alerts arrive and the phone forwarder exists.
+  sms: { enabled: false }
+  email: { enabled: false }
+  notification: { enabled: false }

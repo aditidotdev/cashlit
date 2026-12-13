@@ -3,6 +3,8 @@ import { loadAppConfig } from "../../src/config";
 import { createQuickLogParser } from "../../src/ledger/quicklog";
 import type { CategoryRef, LedgerRepo, Summary, TransactionView } from "../../src/ledger/repo";
 import type { Mailer } from "../../src/mailer";
+import type { ImportReport, Reconciler } from "../../src/reconcile";
+import type { ReconcileQueries } from "../../src/reconcile/queries";
 import type { LedgerRouteDeps } from "../../src/routes/ledger";
 import type { SettingsRepo } from "../../src/settings";
 
@@ -88,4 +90,34 @@ export function fakeExportDeps(email: string | null = "rohit.k@gmail.com") {
   } satisfies SettingsRepo;
   const mailer = { sendExport: vi.fn<Mailer["sendExport"]>(async () => {}) } satisfies Mailer;
   return { settings, mailer };
+}
+
+export const emptyReport: ImportReport = {
+  periodStart: "2026-12-01",
+  periodEnd: "2026-12-10",
+  lastDayPartial: false,
+  startDay: "2026-12-05",
+  counts: { known: 0, matched: 0, added: 0, held: 0, history: 0, missing: 0 },
+  gaps: [],
+  lines: [],
+};
+
+/** Reconciler and its queries with nothing to report. */
+export function fakeReconcileDeps() {
+  const none = { count: 0, totalPaise: 0 };
+  const reconciler = {
+    importStatement: vi.fn<Reconciler["importStatement"]>(async () => emptyReport),
+    resolve: vi.fn<Reconciler["resolve"]>(async () => {}),
+  } satisfies Reconciler;
+  const queries = {
+    status: vi.fn<ReconcileQueries["status"]>(async () => ({
+      lastImportAt: null,
+      coveredUpTo: null,
+      gaps: [],
+      unexplained: { undone: none, held: none, missing: none },
+    })),
+    nextReview: vi.fn<ReconcileQueries["nextReview"]>(async () => ({ remaining: 0, card: null })),
+    sources: vi.fn<ReconcileQueries["sources"]>(async () => []),
+  } satisfies ReconcileQueries;
+  return { reconciler, queries };
 }

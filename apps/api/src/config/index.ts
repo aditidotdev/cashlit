@@ -1,5 +1,6 @@
 import { configPath, loadYamlConfig } from "@cashlit/shared";
 import { type CategoriesConfig, categoriesSchema, flattenCategories } from "./categories";
+import { type IngestionConfig, ingestionSchema } from "./ingestion";
 import { type LedgerConfig, ledgerSchema } from "./ledger";
 import { type QuicklogConfig, quicklogSchema } from "./quicklog";
 import { type ReconcileConfig, reconcileSchema } from "./reconcile";
@@ -11,6 +12,7 @@ export {
   flattenCategories,
   kindFits,
 } from "./categories";
+export type { IngestionConfig } from "./ingestion";
 export { accountForMethod, type LedgerConfig } from "./ledger";
 export type { QuicklogConfig } from "./quicklog";
 export type { ReconcileConfig } from "./reconcile";
@@ -20,6 +22,7 @@ export interface AppConfig {
   categories: CategoriesConfig;
   quicklog: QuicklogConfig;
   reconcile: ReconcileConfig;
+  ingestion: IngestionConfig;
 }
 
 /**
@@ -63,12 +66,13 @@ export function crossValidate(cfg: AppConfig): AppConfig {
   return cfg;
 }
 
-/** Loads and validates config/ledger.yaml, categories.yaml, quicklog.yaml and reconcile.yaml. */
+/** Loads and validates config/ledger.yaml, categories.yaml, quicklog.yaml, reconcile.yaml and ingestion.yaml. */
 export function loadAppConfig(resolve: (file: string) => string = configPath): AppConfig {
   return crossValidate({
     ledger: loadYamlConfig(resolve("ledger.yaml"), ledgerSchema),
     categories: loadYamlConfig(resolve("categories.yaml"), categoriesSchema),
     quicklog: loadYamlConfig(resolve("quicklog.yaml"), quicklogSchema),
     reconcile: loadYamlConfig(resolve("reconcile.yaml"), reconcileSchema),
+    ingestion: loadYamlConfig(resolve("ingestion.yaml"), ingestionSchema),
   });
 }

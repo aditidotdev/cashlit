@@ -10,6 +10,7 @@ import {
   loadAppConfig,
 } from "../src/config";
 import { categoriesSchema } from "../src/config/categories";
+import { ingestionSchema } from "../src/config/ingestion";
 import { ledgerSchema } from "../src/config/ledger";
 import { quicklogSchema } from "../src/config/quicklog";
 import { reconcileSchema } from "../src/config/reconcile";
@@ -28,6 +29,7 @@ function realConfig(): AppConfig {
     categories: parseCategories(raw("categories.yaml")),
     quicklog: parseQuicklog(raw("quicklog.yaml")),
     reconcile: parseConfig(raw("reconcile.yaml"), reconcileSchema, "reconcile.yaml"),
+    ingestion: parseConfig(raw("ingestion.yaml"), ingestionSchema, "ingestion.yaml"),
   };
 }
 

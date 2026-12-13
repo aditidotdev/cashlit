@@ -27,6 +27,7 @@ import {
   type Reconciler,
   type StatementInput,
 } from "../src/reconcile";
+import { createReconcileQueries, type ReconcileQueries } from "../src/reconcile/queries";
 import { bankAccount } from "./helpers/bank-file";
 import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
 
@@ -41,6 +42,7 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
   let db: Db;
   let repo: LedgerRepo;
   let reconciler: Reconciler;
+  let queries: ReconcileQueries;
   const catId: Record<string, number> = {};
 
   beforeAll(async () => {
@@ -48,6 +50,7 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
     db = conn.db;
     repo = createLedgerRepo(db, cipher, config);
     reconciler = createReconciler(db, cipher, config);
+    queries = createReconcileQueries(db, cipher, config);
   });
   afterAll(async () => conn?.close());
   beforeEach(async () => {
@@ -481,4 +484,107 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
       .innerJoin(statementLines, and(eq(statementLines.transactionId, transactions.id)));
     expect(linked).toHaveLength(650);
   }, 30_000);
+
+  describe("what's left to look at", () => {
+    const none = { count: 0, totalPaise: 0 };
+
+    it("is empty before anything happens", async () => {
+      expect(await queries.status()).toEqual({
+        lastImportAt: null,
+        coveredUpTo: null,
+        gaps: [],
+        unexplained: { undone: none, held: none, missing: none },
+      });
+      expect(await queries.nextReview()).toEqual({ remaining: 0, card: null });
+      expect(await queries.sources()).toEqual([
+        { source: "manual", enabled: true, lastSeenAt: null },
+        { source: "statement", enabled: true, lastSeenAt: null },
+        { source: "sms", enabled: false, lastSeenAt: null },
+        { source: "email", enabled: false, lastSeenAt: null },
+        { source: "notification", enabled: false, lastSeenAt: null },
+      ]);
+    });
+
+    it("asks questions first, then for categories, and never about history", async () => {
+      const food = catId.food;
+      const missing = await log(4, 70, { categoryId: food });
+      const apart = await log(8, 300, { categoryId: food });
+      await load(
+        bankAccount([
+          ["2026-11-02", -999], // history
+          ["2026-11-09", -40],
+          ["2026-11-10", -50],
+          ["2026-11-11", -300], // 3 days from the entry on the 8th
+        ]).file("2026-11-01", "2026-11-20"),
+      );
+
+      const first = await queries.nextReview();
+      expect(first).toMatchObject({
+        remaining: 4,
+        card: { type: "not_in_statement", transaction: { id: missing.id } },
+      });
+      expect((await queries.status()).unexplained).toEqual({
+        undone: none,
+        held: { count: 1, totalPaise: 30_000 },
+        missing: { count: 1, totalPaise: 7_000 },
+      });
+
+      await reconciler.resolve((first.card as { id: string }).id, "cash", "bot");
+      const second = await queries.nextReview();
+      expect(second).toMatchObject({
+        remaining: 3,
+        card: {
+          type: "confirm_match",
+          line: { date: "2026-11-11", direction: "debit", amountPaise: 30_000 },
+          transaction: { id: apart.id },
+        },
+      });
+
+      await reconciler.resolve((second.card as { id: string }).id, "same", "bot");
+      const third = await queries.nextReview();
+      expect(third).toMatchObject({
+        remaining: 2,
+        card: { type: "needs_category", transaction: { amountPaise: 4_000 } },
+      });
+
+      // Skip moves past a card without changing it.
+      const skipped = (third.card as { transaction: TransactionView }).transaction;
+      const fourth = await queries.nextReview(skipped.id);
+      expect(fourth).toMatchObject({
+        remaining: 1,
+        card: { type: "needs_category", transaction: { amountPaise: 5_000 } },
+      });
+      const last = (fourth.card as { transaction: TransactionView }).transaction;
+      expect(await queries.nextReview(last.id)).toEqual({ remaining: 0, card: null });
+      expect((await queries.nextReview()).remaining).toBe(2);
+
+      const status = await queries.status();
+      expect(status).toMatchObject({
+        coveredUpTo: "2026-11-20",
+        gaps: [],
+        unexplained: { undone: none, held: none, missing: none },
+      });
+      expect(status.lastImportAt).toBeInstanceOf(Date);
+    });
+
+    it("counts a bank line as unexplained once its entry is undone", async () => {
+      const entry = await log(5, 80);
+      await load(bankAccount([["2026-11-05", -80]]).file("2026-11-01", "2026-11-10"));
+      await repo.softDelete(entry.id, "bot");
+      expect((await queries.status()).unexplained.undone).toEqual({ count: 1, totalPaise: 8_000 });
+      expect(await queries.nextReview()).toEqual({ remaining: 0, card: null });
+    });
+
+    it("reports days no file covers", async () => {
+      const account = bankAccount([
+        ["2026-11-02", -10],
+        ["2026-11-07", -20], // in neither file, so the balances differ
+      ]);
+      await load(account.file("2026-11-01", "2026-11-05"));
+      await load(account.file("2026-11-10", "2026-11-15"));
+      expect((await queries.status()).gaps).toEqual([{ from: "2026-11-06", to: "2026-11-09" }]);
+      const statement = (await queries.sources()).find((s) => s.source === "statement");
+      expect(statement?.lastSeenAt).toBeInstanceOf(Date);
+    });
+  });
 });

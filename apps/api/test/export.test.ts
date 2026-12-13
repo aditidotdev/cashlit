@@ -9,6 +9,7 @@ import {
   CATEGORIES,
   fakeExportDeps,
   fakeLedgerDeps,
+  fakeReconcileDeps,
   fakeRepo,
   NOW,
   sampleView,
@@ -150,6 +151,7 @@ function setup(opts: { email?: string | null; mailer?: boolean } = {}) {
       settings: exportsDeps.settings,
       mailer: opts.mailer === false ? null : exportsDeps.mailer,
     },
+    reconcile: fakeReconcileDeps(),
   });
   return { app, repo, ...exportsDeps, logs };
 }

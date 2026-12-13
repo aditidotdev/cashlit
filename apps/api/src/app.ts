@@ -4,6 +4,7 @@ import { isValidBearer } from "./auth";
 import { type ExportRouteDeps, registerExportRoutes } from "./routes/export";
 import { registerErrorHandler } from "./routes/http";
 import { type LedgerRouteDeps, registerLedgerRoutes } from "./routes/ledger";
+import { type ReconcileRouteDeps, registerReconcileRoutes } from "./routes/reconcile";
 import type { StatusRepo } from "./status";
 
 export interface AppDeps {
@@ -12,6 +13,7 @@ export interface AppDeps {
   statusRepo: StatusRepo;
   ledger: LedgerRouteDeps;
   exports: Omit<ExportRouteDeps, "repo" | "now">;
+  reconcile: ReconcileRouteDeps;
 }
 
 /** Routes that don't need the bearer token. Everything else does. */
@@ -54,6 +56,11 @@ export function buildApp(deps: AppDeps) {
 
   registerLedgerRoutes(app, deps.ledger);
   registerExportRoutes(app, { ...deps.exports, repo: deps.ledger.repo, now: deps.ledger.now });
+  registerReconcileRoutes(app, {
+    ...deps.reconcile,
+    config: deps.ledger.config,
+    now: deps.ledger.now,
+  });
 
   return app;
 }
