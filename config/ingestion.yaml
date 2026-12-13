@@ -14,4 +14,4 @@ sources:
 
 # No reminders between these times (display time zone); they wait until the end.
 # The same time twice = no quiet hours.
-quiet_hours: { from: "21:00", to: "09:00" }
+quiet_hours: { from: "00:00", to: "09:00" } # midnight to 9 am

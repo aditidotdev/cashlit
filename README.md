@@ -31,17 +31,18 @@ npm run dev                   # API + bot (long polling)
 
 Then send `/start` to your bot.
 
-| Command                           | What                                                                                                   |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `npm test`                        | TypeScript tests (Vitest). Postgres integration tests run when `TEST_DATABASE_URL` is set (see below). |
-| `npm run test:py`                 | Python tests (pytest via uv)                                                                           |
-| `npm run lint` / `npm run format` | Biome check / fix                                                                                      |
-| `npm run typecheck`               | TypeScript type check                                                                                  |
-| `npm run db:generate`             | Create a SQL migration from schema changes                                                             |
+| Command                            | What                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `npm test`                         | TypeScript tests (Vitest). Postgres integration tests run when `TEST_DATABASE_URL` is set (see below). |
+| `npm run test:py`                  | Python tests (pytest via uv)                                                                           |
+| `npm run lint` / `npm run format`  | Biome check / fix                                                                                      |
+| `npm run typecheck`                | TypeScript type check                                                                                  |
+| `npm run statement:import -- FILE` | Import a bank statement (see below)                                                                    |
+| `npm run db:generate`              | Create a SQL migration from schema changes                                                             |
 
 **Statement layout.** `npm run statement:inspect -- <file>` prints the layout of a bank statement (Excel, CSV or PDF) with names, numbers and amounts masked. `npm run statement:check -- <file>` reads a whole SBI `.xlsx` statement and reports counts only; it saves nothing. Keep statements in `data/inbox/` (git-ignored) and delete them when done.
 
-**Statement import.** With the API running, `npm run statement:import -- data/inbox/FILE.xlsx` shows what would be matched and added, asks, imports, and deletes the file (`--keep` leaves it). Importing the same or an overlapping file again adds nothing twice. Import weekly, fortnightly or monthly, as long as the files together leave no days out. Then send `/review` in Telegram to answer what the statement left open, and `/status` to see how far your statements reach. Payees from the bank are not shown in the chat; find them in the import preview or with `npm run export:local`. The bot reminds you once when your last statement is 15 days old, never between 21:00 and 09:00; change both in `config/ingestion.yaml`.
+**Statement import.** With the API running, `npm run statement:import -- data/inbox/FILE.xlsx` shows what would be matched and added, asks, imports, and deletes the file (`--keep` leaves it). Importing the same or an overlapping file again adds nothing twice. Import weekly, fortnightly or monthly, as long as the files together leave no days out. Then send `/review` in Telegram to answer what the statement left open, and `/status` to see how far your statements reach. Payees from the bank are not shown in the chat; find them in the import preview or with `npm run export:local`. The bot reminds you once when your last statement is 15 days old, never between midnight and 9 am; change both in `config/ingestion.yaml`.
 
 **Test database.** Integration tests never touch the real ledger. They use `cashlit_test`, and refuse to run against a database whose name doesn't end in `_test`. Create it once, then set `TEST_DATABASE_URL` in `.env`:
 

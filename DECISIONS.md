@@ -298,7 +298,7 @@ Payees and notes from the bank are never shown in the chat. The API marks a paye
 
 ## D-035 · Reminders: the API decides what is due, the bot delivers it (Stage 2)
 
-**Decision:** The bot asks `GET /v1/notifications/due` when it starts and every 5 minutes, sends what it gets, then confirms with `POST /v1/notifications/:id/sent`. The first reminder is "your statements only reach this day", due when the last covered day is `stale_after_days` (15) days ago. Nothing is due during quiet hours (21:00 to 09:00 IST). Both settings are in `config/ingestion.yaml`; 0 days turns the reminder off.
+**Decision:** The bot asks `GET /v1/notifications/due` when it starts and every 5 minutes, sends what it gets, then confirms with `POST /v1/notifications/:id/sent`. The first reminder is "your statements only reach this day", due when the last covered day is `stale_after_days` (15) days ago. Nothing is due during quiet hours (midnight to 09:00 IST). Both settings are in `config/ingestion.yaml`; 0 days turns the reminder off.
 
 Each reminder has a unique key made of its kind and the covered day, so it goes out once. Importing a newer statement changes the day: an unsent reminder is dropped and the count starts again. Reminders carry a date and a number of days, nothing else.
 

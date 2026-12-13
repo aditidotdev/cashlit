@@ -63,8 +63,10 @@ describe.skipIf(!testDbUrl)("reminders (Postgres)", () => {
 
   it("waits for the end of the quiet hours", async () => {
     await load("2026-11-01", "2026-11-10");
-    expect(await notifier.due(new Date("2026-11-27T22:00:00+05:30"))).toEqual([]);
+    expect(await notifier.due(new Date("2026-11-28T00:00:00+05:30"))).toEqual([]);
+    expect(await notifier.due(new Date("2026-11-28T08:59:00+05:30"))).toEqual([]);
     expect(await notifier.due(new Date("2026-11-28T09:00:00+05:30"))).toHaveLength(1);
+    expect(await notifier.due(new Date("2026-11-28T23:59:00+05:30"))).toHaveLength(1);
   });
 
   it("drops an unsent reminder once a newer statement is in", async () => {
