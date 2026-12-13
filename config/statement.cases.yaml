@@ -1,0 +1,231 @@
+# Made-up Details texts and what the parser must get from them.
+# Same shapes as the bank's, including the line break in the middle of a word.
+cases:
+  - name: UPI debit, UPI ID wrapped after one letter
+    text: " WDL TFR   UPI/DR/612345678901/ROHIT K/SBIN/r\n ohit.k123/UPI   4897691162095 AT 01234 EXAMPLEPUR"
+    expect:
+      {
+        method: upi,
+        ref_no: "612345678901",
+        payee: ROHIT K,
+        upi_id: rohit.k123,
+        note: null,
+        kind: null,
+        recognised: true,
+      }
+  - name: UPI credit, phone number as UPI ID, with a remark
+    text: " DEP TFR   UPI/CR/612345678902/ASHA VE/HDFC/9\n 800000001/Rent   4897691162095 AT 01234 EXAMPLEPUR"
+    expect:
+      {
+        method: upi,
+        ref_no: "612345678902",
+        payee: ASHA VE,
+        upi_id: "9800000001",
+        note: Rent,
+        kind: null,
+        recognised: true,
+      }
+  - name: padded payee and double spaces
+    text: " WDL TFR   UPI/DR/612345678903/Mr  ASHA /YESB/p\n aytm.s1b2/UPI   4897691162095 AT 01234 EXAMPLEPUR"
+    expect:
+      {
+        method: upi,
+        ref_no: "612345678903",
+        payee: Mr ASHA,
+        upi_id: paytm.s1b2,
+        note: null,
+        kind: null,
+        recognised: true,
+      }
+  - name: wrap right after the bank code
+    text: " WDL TFR    UPI/DR/612345678904/ROHIT K/SBIN/\n rohitkr123/UPI   4897691162095 AT 01234 EXAMPLEPUR"
+    expect:
+      {
+        method: upi,
+        ref_no: "612345678904",
+        payee: ROHIT K,
+        upi_id: rohitkr123,
+        note: null,
+        kind: null,
+        recognised: true,
+      }
+  - name: empty payee
+    text: " WDL TFR   UPI/DR/612345678905//SBIN/r\n ohit.k123/UPI   4897691162095 AT 01234 EXAMPLEPUR"
+    expect:
+      {
+        method: upi,
+        ref_no: "612345678905",
+        payee: null,
+        upi_id: rohit.k123,
+        note: null,
+        kind: null,
+        recognised: true,
+      }
+  - name: slash in the payee and in the remark
+    text: " WDL TFR   UPI/DR/612345678906/A/B SHOP/SBIN/a\n bshop/tea/milk   4897691162095 AT 01234 EXAMPLEPUR"
+    expect:
+      {
+        method: upi,
+        ref_no: "612345678906",
+        payee: A/B SHOP,
+        upi_id: abshop,
+        note: tea/milk,
+        kind: null,
+        recognised: true,
+      }
+  - name: UPI with an unknown rest keeps the reference
+    text: " WDL TFR   UPI/DR/612345678907/something new"
+    expect:
+      {
+        method: upi,
+        ref_no: "612345678907",
+        payee: null,
+        upi_id: null,
+        note: WDL TFR UPI/DR/#/something new,
+        kind: null,
+        recognised: false,
+      }
+  - name: NEFT
+    text: " DEP TFR\n NEFT EXAMPLE CORP 123456789012"
+    expect:
+      {
+        method: netbanking,
+        ref_no: null,
+        payee: null,
+        upi_id: null,
+        note: "DEP TFR NEFT EXAMPLE CORP #",
+        kind: null,
+        recognised: true,
+      }
+  - name: unknown text is kept, without long numbers
+    text: " ODD THING\n 99887766 FOO"
+    expect:
+      {
+        method: other,
+        ref_no: null,
+        payee: null,
+        upi_id: null,
+        note: "ODD THING # FOO",
+        kind: null,
+        recognised: false,
+      }
+  - name: empty text
+    text: ""
+    expect:
+      {
+        method: other,
+        ref_no: null,
+        payee: null,
+        upi_id: null,
+        note: null,
+        kind: null,
+        recognised: false,
+      }
+  - name: UPI with an unusual bank code
+    text: " WDL TFR   UPI/DR/612345678911/ROHIT K/Yes/r\n ohit.k123/UPI   4897691162095 AT 01234 EXAMPLEPUR"
+    expect:
+      {
+        "method": "upi",
+        "ref_no": "612345678911",
+        "payee": "ROHIT K",
+        "upi_id": "rohit.k123",
+        "note": null,
+        "kind": null,
+        "recognised": true,
+      }
+  - name: UPI refund
+    text: " DEP TFR   UPI/REF/612345678912/some\n shop   4897691162095 AT 01234 EXAMPLEPUR"
+    expect:
+      {
+        "method": "upi",
+        "ref_no": "612345678912",
+        "payee": null,
+        "upi_id": null,
+        "note": "someshop",
+        "kind": null,
+        "recognised": true,
+      }
+  - name: bulk UPI credit
+    text: " CEMTEX DEP   UPI/ab/123456\n 789012/1/2"
+    expect:
+      {
+        "method": "upi",
+        "ref_no": null,
+        "payee": null,
+        "upi_id": null,
+        "note": "CEMTEX DEP UPI/ab/# #/1/2",
+        "kind": null,
+        "recognised": true,
+      }
+  - name: NEFT with a sender
+    text: " DEP TFR   NEFT*HDFC0001234*N12345678901*EXAMPLE CO\n RP LTD   4897691162095 AT 01234 EXAMPLEPUR"
+    expect:
+      {
+        "method": "netbanking",
+        "ref_no": "N12345678901",
+        "payee": "EXAMPLE CORP LTD",
+        "upi_id": null,
+        "note": null,
+        "kind": null,
+        "recognised": true,
+      }
+  - name: transfer to another account
+    text: " WDL TFR   INB:GIFT 00000098765 OF Mr. ROHIT\n KUMAR AT 01234 EXAMPLEPUR"
+    expect:
+      {
+        "method": "netbanking",
+        "ref_no": null,
+        "payee": "Mr. ROHIT KUMAR",
+        "upi_id": null,
+        "note": "INB:GIFT",
+        "kind": null,
+        "recognised": true,
+      }
+  - name: transfer from another account
+    text: " DEP TFR   00000098765 OF Ms . ASHA\n VERMA AT 01234 EXAMPLEPUR"
+    expect:
+      {
+        "method": "netbanking",
+        "ref_no": null,
+        "payee": "Ms . ASHA VERMA",
+        "upi_id": null,
+        "note": null,
+        "kind": null,
+        "recognised": true,
+      }
+  - name: cash withdrawal
+    text: " ATM WDL   ATM CASH 1234 5678 +EXAMPLE\n ROAD PUR"
+    expect:
+      {
+        "method": "other",
+        "ref_no": null,
+        "payee": null,
+        "upi_id": null,
+        "note": "ATM WDL ATM CASH 1234 5678 +EXAMPLE ROAD PUR",
+        "kind": "cash_withdrawal",
+        "recognised": true,
+      }
+  - name: yearly card charge
+    text: " ATM SBI\n FEE AMC"
+    expect:
+      {
+        "method": "other",
+        "ref_no": null,
+        "payee": null,
+        "upi_id": null,
+        "note": "ATM SBI FEE AMC",
+        "kind": "bank_charge",
+        "recognised": true,
+      }
+  - name: ATM text that is neither stays unknown
+    text: " ATM ODD\n THING"
+    expect:
+      {
+        "method": "other",
+        "ref_no": null,
+        "payee": null,
+        "upi_id": null,
+        "note": "ATM ODD THING",
+        "kind": null,
+        "recognised": false,
+      }

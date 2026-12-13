@@ -18,10 +18,13 @@ KEEP_WORDS = frozenset(
     available drawing power nomination registered email phone mobile page of brought carried
     forward total summary generated computer signature
     transfer by upi dr cr neft imps rtgs atm wdl cash pos ecom nach ach ecs inb charges
+    tfr trf dep chg chgs chrg charge amc int intt sms at count debits credits csh csw gst tax fee
+    fees card annual issue txns decline declined reversal rev refund return cdm self
     """.split()
 )
 
 _WORD = re.compile(r"[A-Za-z]+")
+_MASKED_RUN = re.compile(r"(?<![A-Za-z0-9])[Xx9]+(?![A-Za-z0-9])")
 
 
 def _mask_word(match: re.Match[str]) -> str:
@@ -44,3 +47,10 @@ def mask(text: str) -> str:
     # Non-ASCII first, so "é" inside a word can't split it into a kept word and a rest.
     ascii_only = "".join(_mask_other(ch) for ch in text)
     return _WORD.sub(_mask_word, ascii_only)
+
+
+def shape(text: str) -> str:
+    """Masked text without lengths, so similar texts look the same:
+    "ATM CHG ROHIT 1234" -> "ATM CHG x 9"."""
+    short = _MASKED_RUN.sub(lambda m: "9" if set(m.group()) == {"9"} else "x", mask(text))
+    return " ".join(short.split())

@@ -13,10 +13,8 @@ import csv
 import getpass
 import io
 import logging
-import os
 import sys
 import warnings
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from html.parser import HTMLParser
@@ -24,17 +22,11 @@ from pathlib import Path
 from typing import Any
 
 from .masking import mask
+from .readers import OLE_MAGIC, XLSX_MAGIC, AskPassword, decrypt, read_file, xlsx_sheets
+from .readers import FileError as InspectError
 
-MAX_BYTES = 20 * 1024 * 1024
-OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 HEAD_ROWS = 40
 TAIL_ROWS = 10
-
-AskPassword = Callable[[], str]
-
-
-class InspectError(Exception):
-    """Something the user can act on. The message never contains file content."""
 
 
 @dataclass
@@ -114,7 +106,7 @@ def _inspect_text(data: bytes) -> Inspection:
         parser.feed(text)
         return Inspection("HTML table", facts, [Layout("table rows", parser.rows)])
     if "\0" in text:
-        raise InspectError("This is a binary file of a type I don't know.")
+        raise InspectError("unsupported_type", "This is a binary file of a type I don't know.")
 
     lines = text.splitlines()
     # The delimiter found on the most lines wins; header rows may not have any.
@@ -134,13 +126,7 @@ def _inspect_text(data: bytes) -> Inspection:
 
 
 def _inspect_xlsx(data: bytes) -> Inspection:
-    import openpyxl
-
-    book = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
-    layouts = [
-        Layout(f"sheet {i}", [list(r) for r in sheet.iter_rows(values_only=True)])
-        for i, sheet in enumerate(book.worksheets, 1)
-    ]
+    layouts = [Layout(f"sheet {i}", rows) for i, rows in enumerate(xlsx_sheets(data), 1)]
     return Inspection("Excel (.xlsx)", [f"sheets: {len(layouts)}"], layouts)
 
 
@@ -163,23 +149,10 @@ def _inspect_xls(data: bytes) -> Inspection:
 
 def _inspect_ole(data: bytes, ask_password: AskPassword) -> Inspection:
     """Old .xls, or any password-protected Excel file (same container)."""
-    import msoffcrypto
-
-    office = msoffcrypto.OfficeFile(io.BytesIO(data))
-    if not office.is_encrypted():
-        return _inspect_xls(data)
-    plain = io.BytesIO()
-    try:
-        office.load_key(password=ask_password())
-        office.decrypt(plain)
-    except (
-        msoffcrypto.exceptions.InvalidKeyError,
-        msoffcrypto.exceptions.DecryptionError,
-    ) as err:
-        raise InspectError("That password doesn't open the file.") from err
-    opened = plain.getvalue()
-    inner = _inspect_xlsx(opened) if opened.startswith(b"PK") else _inspect_xls(opened)
-    inner.facts.append("password protected: yes")
+    plain, protected = decrypt(data, ask_password)
+    inner = _inspect_xlsx(plain) if plain.startswith(XLSX_MAGIC) else _inspect_xls(plain)
+    if protected:
+        inner.facts.append("password protected: yes")
     return inner
 
 
@@ -203,7 +176,7 @@ def _inspect_pdf(data: bytes, ask_password: AskPassword) -> Inspection:
     if protected:
         pdf = _open_pdf(data, ask_password())
         if pdf is None:
-            raise InspectError("That password doesn't open the file.")
+            raise InspectError("wrong_password", "That password doesn't open the file.")
     with pdf:
         facts = [f"pages: {len(pdf.pages)}", f"password protected: {'yes' if protected else 'no'}"]
         layouts = []
@@ -227,10 +200,10 @@ def _inspect_pdf(data: bytes, ask_password: AskPassword) -> Inspection:
 def inspect_bytes(data: bytes, ask_password: AskPassword) -> Inspection:
     """Picks the reader from the file's first bytes, never from its extension."""
     if not data:
-        raise InspectError("The file is empty.")
+        raise InspectError("empty", "The file is empty.")
     if b"%PDF" in data[:1024]:
         return _inspect_pdf(data, ask_password)
-    if data.startswith(b"PK"):
+    if data.startswith(XLSX_MAGIC):
         return _inspect_xlsx(data)
     if data.startswith(OLE_MAGIC):
         return _inspect_ole(data, ask_password)
@@ -254,7 +227,9 @@ def render(result: Inspection) -> str:
 
 def _ask_password() -> str:
     if not sys.stdin.isatty():
-        raise InspectError("The file has a password: run this by hand in a terminal.")
+        raise InspectError(
+            "needs_password", "The file has a password: run this by hand in a terminal."
+        )
     return getpass.getpass("File password (not shown, not saved): ")
 
 
@@ -262,17 +237,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="statement:inspect", description=__doc__)
     parser.add_argument("file", type=Path)
     args = parser.parse_args(argv)
-    # npm runs scripts from the repo root; INIT_CWD is where the user typed the command.
-    path = Path(os.environ.get("INIT_CWD", ".")) / args.file.expanduser()
     # openpyxl and pdfminer warnings can quote cells; our own output says enough.
     warnings.simplefilter("ignore")
     logging.disable(logging.CRITICAL)
     try:
-        if not path.is_file():
-            raise InspectError("There's no file at that path.")
-        if path.stat().st_size > MAX_BYTES:
-            raise InspectError("The file is over 20 MB, too big for a statement.")
-        print(render(inspect_bytes(path.read_bytes(), _ask_password)))
+        print(render(inspect_bytes(read_file(args.file), _ask_password)))
     except InspectError as err:
         print(err, file=sys.stderr)
         return 1

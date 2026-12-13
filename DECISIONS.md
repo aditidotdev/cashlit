@@ -224,3 +224,13 @@ The CSV: one row per active entry, IST times, rupees with two decimals, parent c
 **Decision:** `npm run statement:inspect -- <file>` detects the format from the file's bytes and prints its layout with letters as `x`, digits as `9`, and only a fixed list of column titles and bank terms readable. The parser is written from that output and tested on made-up statements. The libraries for reading every format sit in a separate `inspect` dependency group; the parser will depend only on the one it needs.
 **Why:** The exact SBI format isn't documented and was unknown when Stage 2 started. Masking means a real statement never has to be shown to anyone, including an AI assistant, or turned into a test fixture.
 **Trade-off:** Lengths stay visible (a 5-letter name, a 6-digit amount). Odd descriptions can only be diagnosed by shape.
+
+## D-029 · Statement parser: a Python command that rejects anything it can't prove (Stage 2)
+
+**Decision:** The SBI `.xlsx` parser is a command (`python -m cashlit_parser.statement FILE --json`), not a service. It takes the file password on stdin and prints fields as JSON. It accepts a file only if every row parses, each balance follows from the one before, and the counts, totals and closing balance equal the bank's own summary block. Otherwise it returns a fixed code and a row number. Rows are found by their titles, which live in `config/statement.yaml`.
+
+Raw Details text never leaves the process. UPI texts become reference, payee, UPI ID and remark. NEFT texts and transfers to or from another account give the payee, and cash withdrawals and card charges are marked as such. Any other text goes on as a cleaned note (numbers of 6 or more digits removed), so no line is ever dropped.
+
+`npm run statement:check -- <file>` runs the same parser and prints only counts and masked text shapes.
+**Why:** A weekly command doesn't justify another running process and port. A missed or misread row is worse than a rejected file, and the bank's running balance and totals make a misread amount nearly impossible to miss. This replaces nothing in D-021: raw bank text is still parsed in Python.
+**Trade-off:** If the bank changes its layout, imports stop until the config or parser is updated. The bank also cuts payees to about 8 characters and UPI IDs to 10, so a payee name from a statement may stand for more than one person.

@@ -12,6 +12,8 @@ name = "cashlit-parser"
 version = "0.0.0"
 source = { editable = "." }
 dependencies = [
+    { name = "msoffcrypto-tool" },
+    { name = "openpyxl" },
     { name = "pyyaml" },
 ]
 
@@ -21,14 +23,16 @@ dev = [
     { name = "ruff" },
 ]
 inspect = [
-    { name = "msoffcrypto-tool" },
-    { name = "openpyxl" },
     { name = "pdfplumber" },
     { name = "xlrd" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pyyaml", specifier = ">=6.0" }]
+requires-dist = [
+    { name = "msoffcrypto-tool", specifier = ">=6.1.1" },
+    { name = "openpyxl", specifier = ">=3.1.5" },
+    { name = "pyyaml", specifier = ">=6.0" },
+]
 
 [package.metadata.requires-dev]
 dev = [
@@ -36,8 +40,6 @@ dev = [
     { name = "ruff", specifier = ">=0.8" },
 ]
 inspect = [
-    { name = "msoffcrypto-tool", specifier = ">=6.1.1" },
-    { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "pdfplumber", specifier = ">=0.11.11" },
     { name = "xlrd", specifier = ">=2.0.2" },
 ]

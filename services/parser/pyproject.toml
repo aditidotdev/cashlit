@@ -4,6 +4,8 @@ version = "0.0.0"
 description = "Cashlit parsing and maths service (Python)."
 requires-python = ">=3.12"
 dependencies = [
+  "msoffcrypto-tool>=6.1.1",
+  "openpyxl>=3.1.5",
   "pyyaml>=6.0",
 ]
 
@@ -14,8 +16,6 @@ dev = [
 ]
 # Only for `npm run statement:inspect`. The parser keeps just the reader it needs.
 inspect = [
-  "msoffcrypto-tool>=6.1.1",
-  "openpyxl>=3.1.5",
   "pdfplumber>=0.11.11",
   "xlrd>=2.0.2",
 ]
@@ -29,6 +29,7 @@ packages = ["src/cashlit_parser"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "-q"
 
 [tool.ruff]
@@ -39,4 +40,4 @@ target-version = "py312"
 select = ["E", "F", "I", "B", "UP", "S"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101"]
+"tests/*" = ["S101", "S106"]

@@ -1,0 +1,78 @@
+# How to read an SBI account statement (.xlsx). Used by
+# services/parser/src/cashlit_parser/statement/. Titles are compared without
+# case. Learned from a masked layout (DECISIONS.md D-028), never from real data.
+
+# Titles of the transaction table, wherever that row is.
+columns:
+  date: Date
+  details: Details
+  ref: Ref No/Cheque No
+  debit: Debit
+  credit: Credit
+  balance: Balance
+
+# "Label  :  value" cells above the table.
+labels:
+  account_number: Account Number
+  statement_date: Date of Statement
+  period: Statement From
+
+# The block after the last transaction. Its columns are found by how the title starts.
+summary:
+  title: Statement Summary
+  columns:
+    opening: brought forward
+    debit_count: dr
+    credit_count: cr
+    debit_total: total d
+    credit_total: total c
+    closing: closing balance
+
+# Rules for the Details text. Regexes are Python syntax.
+details:
+  max_payee_chars: 60 # same as ledger.yaml limits.max_payee_chars
+  max_note_chars: 200 # same as ledger.yaml limits.max_note_chars
+  # A remark that says nothing.
+  ignore_remarks: [upi]
+  # The bank's own transfer account and branch at the end of most texts: dropped.
+  tail: '\s+[0-9]{10,17}\s+AT\s+[0-9]{2,6}(?:\s.*)?$'
+
+  # Tried in order; the first match wins.
+  #   method      payment method (must be in ledger.yaml)
+  #   kind        cash_withdrawal | bank_charge, for lines that aren't normal spending
+  #   join        true: line breaks are removed, because the bank wraps these in the
+  #               middle of words. Otherwise a line break counts as a space.
+  #   recognised  false: we kept something, but the rest has an unknown shape
+  # Groups: ref, payee, upi_id, remark. Without payee or remark, the whole text is the note.
+  rules:
+    - method: upi
+      join: true
+      regex: "UPI/(?:DR|CR|REV)/(?P<ref>[0-9]{12})/(?P<payee>.*?)/[A-Z0-9]{4}/(?P<upi_id>[^/]*)/(?P<remark>.*)$"
+    - method: upi # same, but the bank code isn't the usual 4 capitals
+      join: true
+      regex: "UPI/(?:DR|CR|REV)/(?P<ref>[0-9]{12})/(?P<payee>[^/]*)/[^/]*/(?P<upi_id>[^/]*)/(?P<remark>.*)$"
+    - method: upi # refund
+      join: true
+      regex: "UPI/REF/(?P<ref>[0-9]{12})(?:/(?P<remark>.*))?$"
+    - method: upi
+      join: true
+      recognised: false
+      regex: "UPI/(?:DR|CR|REV|REF)/(?P<ref>[0-9]{12})(?:/|$)"
+    - method: upi
+      regex: '\bUPI/'
+    - method: netbanking # NEFT*<bank branch>*<reference>*<sender>
+      join: true
+      regex: 'NEFT\*[^*]*\*(?P<ref>[A-Za-z0-9]{8,25})\*(?P<payee>[^*]+)(?:\*(?P<remark>.*))?$'
+    - method: netbanking # to or from another account: "... <number> OF <name> AT <branch>"
+      regex: '\bTFR\s+(?P<remark>.*?)\s*[0-9]+\s+OF\s+(?P<payee>.+?)\s+AT\s+[0-9]{2,6}\b'
+    - method: other
+      kind: cash_withdrawal
+      regex: '\bATM\s+WDL\b'
+    - method: other
+      kind: bank_charge
+      regex: '^\s*ATM\b.*\bAMC\b'
+    - method: netbanking
+      regex: '\b(?:NEFT|RTGS|IMPS|INB)\b'
+    - method: card
+      regex: '\b(?:POS|ECOM)\b'
+  default_method: other
