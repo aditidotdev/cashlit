@@ -10,6 +10,7 @@ import {
   emptyReport,
   fakeExportDeps,
   fakeLedgerDeps,
+  fakeNotificationDeps,
   fakeReconcileDeps,
   fakeRepo,
   NOW,
@@ -39,6 +40,7 @@ function setup() {
     ledger: fakeLedgerDeps(fakeRepo()),
     exports: fakeExportDeps(),
     reconcile,
+    notifications: fakeNotificationDeps(),
   });
   return { app, logs, ...reconcile };
 }

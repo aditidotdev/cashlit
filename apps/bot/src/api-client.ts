@@ -139,6 +139,18 @@ const sourcesSchema = z.object({
 });
 export type SourceStatus = z.infer<typeof sourcesSchema>["sources"][number];
 
+const notificationSchema = z.discriminatedUnion("kind", [
+  z.object({
+    id: z.number().int(),
+    kind: z.literal("statement_stale"),
+    coveredUpTo: DAY,
+    daysAgo: z.number().int(),
+  }),
+]);
+export type DueNotification = z.infer<typeof notificationSchema>;
+const notificationsSchema = z.object({ notifications: z.array(notificationSchema) });
+const okSchema = z.object({ ok: z.literal(true) });
+
 export type SummaryPeriod = Summary["period"];
 
 export type QuickLogResult =
@@ -188,6 +200,9 @@ export interface ApiClient {
   ): Promise<{ changed: boolean; transaction: Transaction }>;
   getReconciliation(): Promise<Reconciliation>;
   getSources(): Promise<SourceStatus[]>;
+  /** Reminders to send now (none during quiet hours). */
+  getDueNotifications(): Promise<DueNotification[]>;
+  markNotificationSent(id: number): Promise<void>;
 }
 
 /** Any failure talking to the API. `code` is the API's error code (e.g. "not_found", "deleted"). */
@@ -352,5 +367,10 @@ export function createApiClient(opts: {
       request("POST", `/v1/review/${encodeURIComponent(id)}/resolve`, changedSchema, { answer }),
     getReconciliation: () => request("GET", "/v1/reconciliation", reconciliationSchema),
     getSources: async () => (await request("GET", "/v1/sources", sourcesSchema)).sources,
+    getDueNotifications: async () =>
+      (await request("GET", "/v1/notifications/due", notificationsSchema)).notifications,
+    markNotificationSent: async (id) => {
+      await request("POST", `/v1/notifications/${id}/sent`, okSchema);
+    },
   };
 }

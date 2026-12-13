@@ -3,21 +3,25 @@ import { createApiClient } from "./api-client";
 import { createBot } from "./bot";
 import { loadBotEnv } from "./env";
 import { COMMANDS } from "./handlers/commands";
+import { startNotifier } from "./notifier";
 
 configureOutboundNetwork();
 const env = loadBotEnv();
 const logger = createLogger("bot", { level: env.LOG_LEVEL });
 
+const api = createApiClient({ baseUrl: env.API_BASE_URL, token: env.API_INTERNAL_TOKEN });
 const bot = createBot({
   token: env.TELEGRAM_BOT_TOKEN,
   ownerId: env.ALLOWED_TELEGRAM_USER_ID,
-  api: createApiClient({ baseUrl: env.API_BASE_URL, token: env.API_INTERNAL_TOKEN }),
+  api,
   logger,
   hashKey: env.LOG_HASH_KEY,
 });
 
+let stopNotifier = () => {};
 const stop = (signal: string) => {
   logger.info({ event: "shutdown", signal }, "shutting down");
+  stopNotifier();
   void bot.stop();
 };
 process.once("SIGINT", () => stop("SIGINT"));
@@ -38,8 +42,15 @@ try {
   await bot.api.setMyCommands(COMMANDS);
   await bot.start({
     allowed_updates: ["message", "callback_query"],
-    onStart: (info) =>
-      logger.info({ event: "bot_started", mode: "long_polling" }, `@${info.username} started`),
+    onStart: (info) => {
+      logger.info({ event: "bot_started", mode: "long_polling" }, `@${info.username} started`);
+      stopNotifier = startNotifier({
+        api,
+        // In a private chat the chat ID is the user's ID.
+        send: (text) => bot.api.sendMessage(env.ALLOWED_TELEGRAM_USER_ID, text),
+        logger,
+      });
+    },
   });
 } catch (err) {
   fatal("telegram_error")(err);

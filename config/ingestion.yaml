@@ -1,9 +1,17 @@
-# Where transactions can come from. Loaded by apps/api/src/config/ingestion.ts.
+# Where transactions can come from, and when to remind about them.
+# Loaded by apps/api/src/config/ingestion.ts.
 # A source that isn't enabled shows as "not set up" in /status.
 sources:
   manual: { enabled: true }
-  statement: { enabled: true }
+  statement:
+    enabled: true
+    # Remind once when the last day covered by a statement is this many days ago. 0 = never.
+    stale_after_days: 15
   # Stage 2B, once bank alerts arrive and the phone forwarder exists.
   sms: { enabled: false }
   email: { enabled: false }
   notification: { enabled: false }
+
+# No reminders between these times (display time zone); they wait until the end.
+# The same time twice = no quiet hours.
+quiet_hours: { from: "21:00", to: "09:00" }

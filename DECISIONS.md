@@ -295,3 +295,12 @@ Payees and notes from the bank are never shown in the chat. The API marks a paye
 
 **Why:** Telegram stores chats on its servers. Dropping the fields in one place means no screen, present or future, can show them by mistake. Checking only where the entry came from isn't enough: a statement also fills in the payee of matching entries the owner logged without one. Turning the card into the entry makes a wrong tap fixable.
 **Trade-off:** A card for a bank line shows only the amount, day and method, so recognising it may need the laptop (the import preview or `npm run export:local`). A note added in the chat to an entry from a statement is saved but not shown there either.
+
+## D-035 · Reminders: the API decides what is due, the bot delivers it (Stage 2)
+
+**Decision:** The bot asks `GET /v1/notifications/due` when it starts and every 5 minutes, sends what it gets, then confirms with `POST /v1/notifications/:id/sent`. The first reminder is "your statements only reach this day", due when the last covered day is `stale_after_days` (15) days ago. Nothing is due during quiet hours (21:00 to 09:00 IST). Both settings are in `config/ingestion.yaml`; 0 days turns the reminder off.
+
+Each reminder has a unique key made of its kind and the covered day, so it goes out once. Importing a newer statement changes the day: an unsent reminder is dropped and the count starts again. Reminders carry a date and a number of days, nothing else.
+
+**Why:** Polling keeps the bot a plain API client, with no port of its own and no queue. Confirming after sending means a failure delays a reminder instead of losing it. BullMQ would add a moving part for one check every few minutes; it can come with the Stage 3 jobs.
+**Trade-off:** If the bot crashes between sending and confirming, that reminder arrives twice. While the laptop is off nothing is sent; it arrives after the next start outside quiet hours. Days missing in the middle don't trigger a reminder, only `/status` shows them. Before the first import there is no reminder.

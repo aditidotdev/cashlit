@@ -1,6 +1,7 @@
 import { formatIST } from "@cashlit/shared";
 import type {
   ApiStatus,
+  DueNotification,
   Reconciliation,
   ReviewAnswer,
   ReviewCard,
@@ -428,4 +429,18 @@ export function statusText(
   }
   if (off.length > 0) lines.push(`Not set up: ${off.join(", ")}`);
   return lines.join("\n");
+}
+
+/** Reminders the bot sends on its own. */
+export function reminderText(r: DueNotification): string {
+  switch (r.kind) {
+    case "statement_stale": {
+      const day = calDay.format(asDate(r.coveredUpTo));
+      return [
+        `⏰ Your bank statements only reach ${day}, ${r.daysAgo} days ago.`,
+        `Download one from SBI that starts on ${day} or earlier, and import it on the laptop:`,
+        "npm run statement:import -- data/inbox/FILE.xlsx",
+      ].join("\n");
+    }
+  }
 }

@@ -3,6 +3,7 @@ import { loadAppConfig } from "../../src/config";
 import { createQuickLogParser } from "../../src/ledger/quicklog";
 import type { CategoryRef, LedgerRepo, Summary, TransactionView } from "../../src/ledger/repo";
 import type { Mailer } from "../../src/mailer";
+import type { Notifier } from "../../src/notifications";
 import type { ImportReport, Reconciler } from "../../src/reconcile";
 import type { ReconcileQueries } from "../../src/reconcile/queries";
 import type { LedgerRouteDeps } from "../../src/routes/ledger";
@@ -124,4 +125,13 @@ export function fakeReconcileDeps() {
     sources: vi.fn<ReconcileQueries["sources"]>(async () => []),
   } satisfies ReconcileQueries;
   return { reconciler, queries };
+}
+
+/** A notifier with nothing due. */
+export function fakeNotificationDeps() {
+  const notifier = {
+    due: vi.fn<Notifier["due"]>(async () => []),
+    markSent: vi.fn<Notifier["markSent"]>(async () => {}),
+  } satisfies Notifier;
+  return { notifier };
 }

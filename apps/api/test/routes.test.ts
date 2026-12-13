@@ -6,6 +6,7 @@ import { LedgerError } from "../src/ledger/repo";
 import {
   fakeExportDeps,
   fakeLedgerDeps,
+  fakeNotificationDeps,
   fakeReconcileDeps,
   fakeRepo,
   NOW,
@@ -34,6 +35,7 @@ function setup(repo = fakeRepo()) {
     ledger: fakeLedgerDeps(repo),
     exports: fakeExportDeps(),
     reconcile: fakeReconcileDeps(),
+    notifications: fakeNotificationDeps(),
   });
   return { app, repo, logs };
 }
