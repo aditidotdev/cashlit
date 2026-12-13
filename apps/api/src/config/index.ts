@@ -8,6 +8,7 @@ export {
   type CategoryKind,
   type FlatCategory,
   flattenCategories,
+  kindFits,
 } from "./categories";
 export { accountForMethod, type LedgerConfig } from "./ledger";
 export type { QuicklogConfig } from "./quicklog";

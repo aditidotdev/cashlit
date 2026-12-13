@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, type Summary } from "../src/api-client";
 import { COMMANDS } from "../src/handlers/commands";
-import { periodTitle, SUMMARY_API_DOWN, summaryText } from "../src/messages";
-import { fakeApi, message, OWNER, setup } from "./helpers";
+import { periodTitle, SUMMARY_API_DOWN, summaryText, transactionText } from "../src/messages";
+import { fakeApi, message, NOW, OWNER, setup, tx } from "./helpers";
 
 const empty = { totalPaise: 0, total: "₹0", count: 0, byCategory: [] };
 const food = { id: 1, slug: "food", name: "Food", emoji: "🍽️" };
@@ -16,6 +16,7 @@ function summary(over: Partial<Summary> = {}): Summary {
     lastDay: "2026-12-13",
     debit: empty,
     credit: empty,
+    moved: { totalPaise: 0, total: "₹0", count: 0 },
     count: 0,
     ...over,
   };
@@ -99,6 +100,19 @@ describe("summaryText", () => {
     expect(text).not.toContain("Tip:");
   });
 
+  it("shows transfers on their own line, outside spent and received", () => {
+    const text = summaryText(
+      summary({ moved: { totalPaise: 200_000, total: "₹2,000", count: 1 }, count: 1 }),
+    );
+    expect(text.split("\n")).toEqual([
+      "📅 Today · Sun, 13 Dec",
+      "",
+      "💸 Spent ₹0 · 0 entries",
+      "",
+      "🔄 Moved ₹2,000 · 1 entry (not counted above)",
+    ]);
+  });
+
   it("carries only categories and totals (nothing that could be a note or payee)", () => {
     const text = summaryText(
       summary({
@@ -117,6 +131,25 @@ describe("summaryText", () => {
       "💸 Spent ₹250 · 1 entry",
       "🍽️ Food — ₹250",
     ]);
+  });
+});
+
+describe("transactionText for a transfer", () => {
+  it("says the money moved, not that it was spent or received", () => {
+    const category = {
+      id: 44,
+      slug: "cash_withdrawal",
+      name: "Cash withdrawal",
+      emoji: "🏧",
+      kind: "transfer" as const,
+      parentId: 43,
+    };
+    expect(transactionText(tx({ category }), NOW).split("\n")[0]).toBe(
+      "🔄 ₹250 moved out (not counted as spending)",
+    );
+    expect(transactionText(tx({ category, direction: "credit" }), NOW).split("\n")[0]).toBe(
+      "🔄 ₹250 moved in (not counted as income)",
+    );
   });
 });
 

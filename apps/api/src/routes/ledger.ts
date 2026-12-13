@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AppConfig } from "../config";
+import { type AppConfig, kindFits } from "../config";
 import { formatPaise, parseAmountToPaise } from "../ledger/money";
 import { PERIODS, parseDateText, periodBounds, withLocalDate } from "../ledger/periods";
 import type { QuickLogParser } from "../ledger/quicklog";
@@ -61,6 +61,7 @@ export function summaryDto(s: Summary) {
     endUtc: s.bounds.end.toISOString(),
     debit: sideDto(s.debit),
     credit: sideDto(s.credit),
+    moved: { ...s.moved, total: formatPaise(s.moved.totalPaise) },
     count: s.count,
   };
 }
@@ -130,7 +131,11 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
   });
 
   const summaryQuery = z.strictObject({ period: z.enum(PERIODS) });
-  const categoriesQuery = z.strictObject({ kind: z.enum(["expense", "income"]).optional() });
+  const categoriesQuery = z.strictObject({
+    kind: z.enum(["expense", "income", "transfer"]).optional(),
+    /** Only categories an entry in this direction can have. */
+    direction: direction.optional(),
+  });
 
   // --- quick log: free text → parsed → saved ---
   app.post("/v1/quick-log", async (req, reply) => {
@@ -241,8 +246,12 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
 
   // --- categories for pickers ---
   app.get("/v1/categories", async (req) => {
-    const { kind } = parse(categoriesQuery, req.query, "kind");
+    const { kind, direction } = parse(categoriesQuery, req.query, "kind");
     const all = await repo.listCategories();
-    return { categories: kind ? all.filter((c) => c.kind === kind) : all };
+    return {
+      categories: all.filter(
+        (c) => (!kind || c.kind === kind) && (!direction || kindFits(c.kind, direction)),
+      ),
+    };
   });
 }

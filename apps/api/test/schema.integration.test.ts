@@ -68,8 +68,8 @@ describe.skipIf(!testDbUrl)("ledger schema and reference sync (Postgres)", () =>
   describe("syncReferenceData", () => {
     it("inserts every category from config with the right parents and kinds", async () => {
       const result = await syncReferenceData(db, config);
-      const expected = flattenCategories(config.categories).length; // 13 top-level + 28 children
-      expect(expected).toBe(41);
+      const expected = flattenCategories(config.categories).length; // 14 top-level + 31 children
+      expect(expected).toBe(45);
       expect(result.categories).toEqual({ inserted: expected, updated: 0, archived: 0 });
       expect(await db.select().from(categories)).toHaveLength(expected);
       expect(result.accounts).toEqual({ inserted: 2, updated: 0, archived: 0 });

@@ -17,7 +17,7 @@ const categorySchema = z.object({
   slug: z.string(),
   name: z.string(),
   emoji: z.string(),
-  kind: z.enum(["expense", "income"]),
+  kind: z.enum(["expense", "income", "transfer"]),
   parentId: z.number().int().nullable(),
 });
 export type Category = z.infer<typeof categorySchema>;
@@ -69,6 +69,7 @@ const summarySchema = z.object({
   lastDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   debit: summarySideSchema,
   credit: summarySideSchema,
+  moved: z.object({ totalPaise: z.number().int(), total: z.string(), count: z.number().int() }),
   count: z.number().int(),
 });
 export type Summary = z.infer<typeof summarySchema>;
@@ -106,7 +107,8 @@ export interface ApiClient {
   updateTransaction(id: string, patch: TransactionPatch): Promise<UpdateResult>;
   deleteTransaction(id: string): Promise<{ changed: boolean; transaction: Transaction }>;
   restoreTransaction(id: string): Promise<{ changed: boolean; transaction: Transaction }>;
-  listCategories(kind?: "expense" | "income"): Promise<Category[]>;
+  /** Categories that fit money out (debit) or money in (credit). */
+  listCategories(direction: "debit" | "credit"): Promise<Category[]>;
   getSummary(period: SummaryPeriod): Promise<Summary>;
   /** The export address, masked ("r***@gmail.com"), or null if none is saved. */
   getExportEmail(): Promise<string | null>;
@@ -242,9 +244,8 @@ export function createApiClient(opts: {
     deleteTransaction: (id) => request("DELETE", txPath(id), changedSchema),
     restoreTransaction: (id) => request("POST", `${txPath(id)}/restore`, changedSchema),
 
-    listCategories: async (kind) =>
-      (await request("GET", `/v1/categories${kind ? `?kind=${kind}` : ""}`, categoriesSchema))
-        .categories,
+    listCategories: async (direction) =>
+      (await request("GET", `/v1/categories?direction=${direction}`, categoriesSchema)).categories,
 
     getSummary: (period) => request("GET", `/v1/summary?period=${period}`, summarySchema),
 

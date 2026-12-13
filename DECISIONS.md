@@ -249,3 +249,9 @@ Migration `0005` blocks hard deletes on the first three, as in D-018. Balances, 
 
 **Why:** Statement lines are separate from ledger entries because they are two different claims: what the bank says and what the owner logged. Keeping both is what makes a difference between them visible.
 **Trade-off:** More tables than adding a few columns to `transactions`, and matched amounts are stored twice.
+
+## D-031 · Transfers are a category kind, not a third direction (Stage 2)
+
+**Decision:** Besides `expense` and `income`, a category can be of kind `transfer` ("Cash withdrawal", "Own account"). It fits money in and money out. Summaries leave transfers out of spent and received and report them as one separate "moved" total.
+**Why:** The statement brings in cash withdrawals. Counting one as spending and then counting the cash expenses logged by hand would count the same money twice. Direction stays a plain fact from the bank (money left or entered the account); whether it was spending is a judgement, so it belongs in the category, where one tap can change it.
+**Trade-off:** A transfer between two own accounts is one entry per account, not a linked pair. Only one bank account is tracked, so nothing needs the link yet. Cash withdrawn but never logged shows up nowhere as spending.

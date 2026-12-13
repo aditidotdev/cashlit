@@ -3,8 +3,9 @@
 #
 # - `slug` is the stable key: never rename a slug that is in use; change `name` instead.
 # - Removing a slug archives the category; it is never deleted.
-# - `kind` (top level only) says which direction the category fits: expense or income.
-#   Children inherit it.
+# - `kind` (top level only) says which direction the category fits: expense (money out),
+#   income (money in) or transfer (both). Children inherit it.
+# - transfer is money moved between your own pockets: never counted as spent or received.
 
 categories:
   - slug: food
@@ -41,6 +42,7 @@ categories:
       - { slug: electricity, name: Electricity, emoji: "💡" }
       - { slug: mobile_internet, name: Mobile & internet, emoji: "📶" }
       - { slug: subscriptions, name: Subscriptions, emoji: "🔁" }
+      - { slug: bank_charges, name: Bank charges, emoji: "🏛️" }
 
   - slug: shopping
     name: Shopping
@@ -109,3 +111,11 @@ categories:
       - { slug: refund, name: Refund & cashback, emoji: "↩️" }
       - { slug: interest, name: Interest, emoji: "🏦" }
       - { slug: other_income, name: Other income, emoji: "➕" }
+
+  - slug: transfers
+    name: Transfers
+    emoji: "🔄"
+    kind: transfer
+    children:
+      - { slug: cash_withdrawal, name: Cash withdrawal, emoji: "🏧" }
+      - { slug: own_account, name: Own account, emoji: "👛" }

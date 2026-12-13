@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import type { PostgresJsQueryResultHKT } from "drizzle-orm/postgres-js";
-import { type AppConfig, accountForMethod } from "../config";
+import { type AppConfig, accountForMethod, kindFits } from "../config";
 import type { FieldCipher } from "../crypto";
 import type { Db } from "../db/client";
 import type * as schema from "../db/schema";
@@ -97,8 +97,12 @@ export interface SummarySide {
 
 export interface Summary {
   bounds: PeriodBounds;
+  /** Spent and received. Transfers are in neither. */
   debit: SummarySide;
   credit: SummarySide;
+  /** Money moved between own pockets, both directions added up. */
+  moved: { totalPaise: number; count: number };
+  /** Every entry, transfers included. */
   count: number;
 }
 
@@ -212,9 +216,7 @@ export function createLedgerRepo(db: Db, cipher: FieldCipher, config: AppConfig)
       .from(categories)
       .where(eq(categories.id, id));
     if (!cat || cat.archivedAt) throw new LedgerError("invalid", "categoryId");
-    if (cat.kind !== (direction === "debit" ? "expense" : "income")) {
-      throw new LedgerError("invalid", "categoryKind");
-    }
+    if (!kindFits(cat.kind, direction)) throw new LedgerError("invalid", "categoryKind");
   }
 
   async function accountIdFor(ex: Executor, method: string): Promise<number> {
@@ -594,6 +596,7 @@ export function createLedgerRepo(db: Db, cipher: FieldCipher, config: AppConfig)
         slug: string | null;
         name: string | null;
         emoji: string | null;
+        is_transfer: boolean;
         direction: Direction;
         total: string;
         count: string;
@@ -602,6 +605,7 @@ export function createLedgerRepo(db: Db, cipher: FieldCipher, config: AppConfig)
                coalesce(${parent}.slug, c.slug) as slug,
                coalesce(${parent}.name, c.name) as name,
                coalesce(${parent}.emoji, c.emoji) as emoji,
+               coalesce(c.kind = 'transfer', false) as is_transfer,
                t.direction,
                sum(t.amount_paise) as total,
                count(*) as count
@@ -611,12 +615,12 @@ export function createLedgerRepo(db: Db, cipher: FieldCipher, config: AppConfig)
         where t.deleted_at is null
           and t.occurred_at >= ${bounds.start.toISOString()}::timestamptz
           and t.occurred_at < ${bounds.end.toISOString()}::timestamptz
-        group by 1, 2, 3, 4, 5
+        group by 1, 2, 3, 4, 5, 6
       `);
 
       const side = (direction: Direction): SummarySide => {
         const lines: SummaryLine[] = rows
-          .filter((r) => r.direction === direction)
+          .filter((r) => r.direction === direction && !r.is_transfer)
           .map((r) => ({
             category:
               r.id === null
@@ -639,7 +643,12 @@ export function createLedgerRepo(db: Db, cipher: FieldCipher, config: AppConfig)
       };
       const debit = side("debit");
       const credit = side("credit");
-      return { bounds, debit, credit, count: debit.count + credit.count };
+      const transfers = rows.filter((r) => r.is_transfer);
+      const moved = {
+        totalPaise: transfers.reduce((s, r) => s + sumToPaise(r.total), 0),
+        count: transfers.reduce((s, r) => s + Number(r.count), 0),
+      };
+      return { bounds, debit, credit, moved, count: debit.count + credit.count + moved.count };
     },
   };
 }

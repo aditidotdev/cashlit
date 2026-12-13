@@ -384,6 +384,29 @@ describe.skipIf(!testDbUrl)("ledger repository (Postgres)", () => {
       expect(s.debit.count).toBe(7);
     });
 
+    it("transfers count as moved, never as spent or received", async () => {
+      const before = await summary("today");
+      const occurredAt = at("2026-12-13T04:00:00Z");
+      const atm = { amountPaise: 200_000, categoryId: catId.cash_withdrawal, occurredAt };
+      const back = {
+        amountPaise: 50_000,
+        direction: "credit" as const,
+        categoryId: catId.own_account,
+        occurredAt,
+      };
+      const { transaction } = await repo.create(base(atm), "bot");
+      await repo.create(base(back), "bot");
+
+      const s = await summary("today");
+      expect([s.debit, s.credit]).toEqual([before.debit, before.credit]);
+      expect(s.moved).toEqual({ totalPaise: 250_000, count: 2 });
+      expect(s.count).toBe(before.count + 2);
+
+      // Flipping in/out keeps a transfer category: it fits both.
+      const flipped = await repo.update(transaction.id, { direction: "credit" }, "bot");
+      expect(flipped.category?.slug).toBe("cash_withdrawal");
+    });
+
     it("matches a plain SQL sum over the same bounds", async () => {
       const b = periodBounds("month", now, IST);
       const [check] = await db.execute<{ total: string }>(sql`

@@ -304,7 +304,7 @@ describe("category picker", () => {
   it("shows top-level categories of the right kind; parents with children open a second level", async () => {
     const { bot, sent, api } = setup();
     await bot.handleUpdate(press(`c:${TX}`));
-    expect(api.listCategories).toHaveBeenCalledWith("expense");
+    expect(api.listCategories).toHaveBeenCalledWith("debit");
     const edit = sent.find((s) => s.method === "editMessageText");
     expect(text(edit?.payload)).toContain("Pick a category:");
     expect(buttons(edit?.payload ?? {})).toEqual([["🍽️ Food", "💇 Personal care"], ["⬅️ Back"]]);
@@ -316,7 +316,7 @@ describe("category picker", () => {
       fakeApi({ getTransaction: async () => tx({ direction: "credit" }) }),
     );
     await bot.handleUpdate(press(`c:${TX}`));
-    expect(api.listCategories).toHaveBeenCalledWith("income");
+    expect(api.listCategories).toHaveBeenCalledWith("credit");
   });
 
   it("second level: children, 'Just Food' and Back", async () => {

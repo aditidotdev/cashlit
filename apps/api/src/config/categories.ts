@@ -10,7 +10,7 @@ const topSchema = z.strictObject({
   slug,
   name,
   emoji,
-  kind: z.enum(["expense", "income"]),
+  kind: z.enum(["expense", "income", "transfer"]),
   children: z.array(childSchema).default([]),
 });
 
@@ -33,7 +33,12 @@ export const categoriesSchema = z
   });
 
 export type CategoriesConfig = z.infer<typeof categoriesSchema>;
-export type CategoryKind = "expense" | "income";
+export type CategoryKind = "expense" | "income" | "transfer";
+
+/** Expense is for money out, income for money in, a transfer for both. */
+export function kindFits(kind: string, direction: "debit" | "credit"): boolean {
+  return kind === "transfer" || kind === (direction === "debit" ? "expense" : "income");
+}
 
 /** One row per category, parents first, in config order. Used for the DB sync. */
 export interface FlatCategory {

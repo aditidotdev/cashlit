@@ -35,6 +35,3 @@ export async function editInPlace(
 export function showTransaction(ctx: Context, t: Transaction, deps: HandlerDeps): Promise<void> {
   return editInPlace(ctx, transactionText(t, deps.now()), mainKeyboard(t));
 }
-
-export const categoryKindFor = (t: Transaction): "expense" | "income" =>
-  t.direction === "debit" ? "expense" : "income";

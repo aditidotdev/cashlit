@@ -139,14 +139,14 @@ describe("api client: ledger calls", () => {
     ).rejects.toMatchObject({ statusCode: 409, code: "deleted" });
   });
 
-  it("listCategories passes the kind filter", async () => {
+  it("listCategories passes the direction", async () => {
     const { seen, api } = recorder(200, {
       categories: [
         { id: 1, slug: "food", name: "Food", emoji: "🍽️", kind: "expense", parentId: null },
       ],
     });
-    expect(await api.listCategories("expense")).toHaveLength(1);
-    expect(seen.url).toBe("http://api/v1/categories?kind=expense");
+    expect(await api.listCategories("debit")).toHaveLength(1);
+    expect(seen.url).toBe("http://api/v1/categories?direction=debit");
   });
 
   it("export email: get, save, and 'invalid' for a 400", async () => {
@@ -199,6 +199,7 @@ describe("api client: summary", () => {
       endUtc: "2026-12-13T18:30:00.000Z",
       debit: { totalPaise: 0, total: "₹0", count: 0, byCategory: [] },
       credit: { totalPaise: 0, total: "₹0", count: 0, byCategory: [] },
+      moved: { totalPaise: 0, total: "₹0", count: 0 },
       count: 0,
     };
     const api = createApiClient({

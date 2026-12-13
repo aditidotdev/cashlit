@@ -9,7 +9,7 @@ import {
 } from "../keyboards";
 import { editPrompt, invalidInputReply, TOAST, transactionText } from "../messages";
 import { handleBulkAction } from "./export";
-import { categoryKindFor, editInPlace, type HandlerDeps, showTransaction } from "./shared";
+import { editInPlace, type HandlerDeps, showTransaction } from "./shared";
 
 /**
  * Inline-button presses. Every press is answered exactly once (a short toast or
@@ -112,7 +112,7 @@ async function handle(
     case "pickCategory": {
       const t = await loadActive();
       if (!t) return TOAST.undoneFirst;
-      const categories = await api.listCategories(categoryKindFor(t));
+      const categories = await api.listCategories(t.direction);
       await editInPlace(
         ctx,
         `${transactionText(t, deps.now())}\n\nPick a category:`,
@@ -124,7 +124,7 @@ async function handle(
     case "pickChild": {
       const t = await loadActive();
       if (!t) return TOAST.undoneFirst;
-      const categories = await api.listCategories(categoryKindFor(t));
+      const categories = await api.listCategories(t.direction);
       const parent = categories.find((c) => c.id === action.parentId && c.parentId === null);
       if (!parent) return TOAST.expired;
       await editInPlace(

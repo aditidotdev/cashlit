@@ -15,6 +15,7 @@ export const CATEGORIES: CategoryRef[] = [
   { id: 13, slug: "income", name: "Income", emoji: "💰", kind: "income", parentId: null },
   { id: 16, slug: "chai_snacks", name: "Chai & snacks", emoji: "🍵", kind: "expense", parentId: 1 },
   { id: 40, slug: "salary", name: "Salary", emoji: "💼", kind: "income", parentId: 13 },
+  { id: 43, slug: "transfers", name: "Transfers", emoji: "🔄", kind: "transfer", parentId: null },
 ];
 
 export function sampleView(over: Partial<TransactionView> = {}): TransactionView {
@@ -62,6 +63,7 @@ export function fakeRepo() {
         bounds,
         debit: emptySide,
         credit: emptySide,
+        moved: { totalPaise: 0, count: 0 },
         count: 0,
       }),
     ),

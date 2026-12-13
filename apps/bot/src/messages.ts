@@ -64,8 +64,10 @@ export function whenLabel(iso: string, now: Date = new Date()): string {
 
 /** The body of a transaction message, without the status line. */
 function details(t: Transaction, now: Date): string[] {
-  const money =
-    t.direction === "debit"
+  const isTransfer = t.category?.kind === "transfer";
+  const money = isTransfer
+    ? `${t.amount} moved ${t.direction === "debit" ? "out" : "in"} (not counted as ${t.direction === "debit" ? "spending" : "income"})`
+    : t.direction === "debit"
       ? `${t.amount} ${t.payeeName ? `paid to ${t.payeeName}` : "spent"}`
       : `${t.amount} received${t.payeeName ? ` from ${t.payeeName}` : ""}`;
   const category = t.category ? `${t.category.emoji} ${t.category.name}` : "❔ No category yet";
@@ -82,7 +84,7 @@ function details(t: Transaction, now: Date): string[] {
 export function transactionText(t: Transaction, now: Date = new Date()): string {
   const [first, ...rest] = details(t, now);
   if (t.deleted) return ["↩️ Undone (not counted)", first, ...rest].join("\n");
-  const icon = t.direction === "credit" ? "⬇️" : "✅";
+  const icon = t.category?.kind === "transfer" ? "🔄" : t.direction === "credit" ? "⬇️" : "✅";
   return [`${icon} ${first}`, ...rest].join("\n");
 }
 
@@ -115,6 +117,7 @@ export const HELP_REPLY = [
   "",
   "Totals by category:",
   "/today · /week (Monday to Sunday) · /month",
+  "Cash withdrawals and moves between your own accounts: pick a 🔄 Transfers category, so they don't count as spending.",
   "",
   "Under each entry:",
   "↩️ Undo removes it from totals (Restore brings it back)",
@@ -175,7 +178,7 @@ export function invalidInputReply(field: string): string {
     case "note":
       return "That note is too long (200 characters max).";
     case "categoryKind":
-      return "That category doesn't fit: pick an income category for money in, an expense one for money out.";
+      return "That category doesn't fit: pick an income category for money in, an expense one for money out, or Transfers for either.";
     default:
       return "That value can't be used.";
   }
@@ -257,6 +260,9 @@ export function summaryText(s: Summary): string {
       `💰 Received ${s.credit.total} · ${entries(s.credit.count)}`,
       ...sideLines(s.credit),
     );
+  }
+  if (s.moved.count > 0) {
+    lines.push("", `🔄 Moved ${s.moved.total} · ${entries(s.moved.count)} (not counted above)`);
   }
   if (s.debit.byCategory.some((l) => l.category === null)) {
     lines.push("", "Tip: tap ✏️ Edit → 🏷️ Category under an entry to file it.");

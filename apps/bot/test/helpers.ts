@@ -95,6 +95,7 @@ export function fakeApi(over: Partial<ApiClient> = {}) {
       lastDay: "2026-12-13",
       debit: { totalPaise: 0, total: "₹0", count: 0, byCategory: [] },
       credit: { totalPaise: 0, total: "₹0", count: 0, byCategory: [] },
+      moved: { totalPaise: 0, total: "₹0", count: 0 },
       count: 0,
     })),
     getExportEmail: vi.fn<ApiClient["getExportEmail"]>(async () => "r***@gmail.com"),

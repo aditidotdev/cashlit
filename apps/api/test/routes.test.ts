@@ -341,7 +341,8 @@ describe("GET /v1/summary", () => {
         ],
       },
       credit: { totalPaise: 0, count: 0, byCategory: [] },
-      count: 2,
+      moved: { totalPaise: 200_000, count: 1 },
+      count: 3,
     }));
     const { app } = setup(repo);
     const res = await call(app, "GET", "/v1/summary?period=week");
@@ -356,6 +357,8 @@ describe("GET /v1/summary", () => {
         byCategory: [{ total: "₹365", category: { slug: "food" } }],
       },
       credit: { total: "₹0" },
+      moved: { totalPaise: 200_000, total: "₹2,000", count: 1 },
+      count: 3,
     });
   });
 
@@ -369,10 +372,21 @@ describe("GET /v1/summary", () => {
 describe("GET /v1/categories", () => {
   it("lists all, or one kind", async () => {
     const { app } = setup();
-    expect((await call(app, "GET", "/v1/categories")).json().categories).toHaveLength(4);
+    expect((await call(app, "GET", "/v1/categories")).json().categories).toHaveLength(5);
     const income = (await call(app, "GET", "/v1/categories?kind=income")).json().categories;
     expect(income.map((c: { slug: string }) => c.slug)).toEqual(["income", "salary"]);
     expect((await call(app, "GET", "/v1/categories?kind=other")).statusCode).toBe(400);
+  });
+
+  it("lists what fits a direction: transfers fit both", async () => {
+    const { app } = setup();
+    const slugs = async (direction: string) =>
+      (await call(app, "GET", `/v1/categories?direction=${direction}`))
+        .json()
+        .categories.map((c: { slug: string }) => c.slug);
+    expect(await slugs("debit")).toEqual(["food", "chai_snacks", "transfers"]);
+    expect(await slugs("credit")).toEqual(["income", "salary", "transfers"]);
+    expect((await call(app, "GET", "/v1/categories?direction=up")).statusCode).toBe(400);
   });
 });
 
