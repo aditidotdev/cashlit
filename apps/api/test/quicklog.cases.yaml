@@ -158,6 +158,210 @@ cases:
     category: eating_out
     note: tea
 
+  # --- category names, in any case ---
+  - input: "200 Transport"
+    amount: 20000
+    category: transport
+    note: Transport
+  - input: "300 SHOPPING shoes"
+    amount: 30000
+    category: shopping
+    note: SHOPPING shoes
+  - input: "400 Eating Out"
+    amount: 40000
+    category: eating_out
+    note: Eating Out
+  - input: "400 ordered"
+    amount: 40000
+    category: eating_out
+    note: ordered
+  - input: "300 gifts"
+    amount: 30000
+    category: family
+    note: gifts
+  # A name wins over a keyword, and a sub-category over its own parent.
+  - input: "300 pizza entertainment"
+    amount: 30000
+    category: entertainment
+    note: pizza entertainment
+  - input: "4500 electricity bills"
+    amount: 450000
+    category: electricity
+    note: electricity bills
+  - input: "4500 bills electricity"
+    amount: 450000
+    category: electricity
+    note: bills electricity
+  - input: "5000 Income"
+    amount: 500000
+    direction: credit
+    category: income
+    note: Income
+  - input: "2000 income tax"
+    amount: 200000
+    note: income tax
+  # "cash" is part of the name here, not the payment method.
+  - input: "1000 cash withdrawal"
+    amount: 100000
+    category: cash_withdrawal
+    note: cash withdrawal
+  - input: "500 to Rohit shopping"
+    amount: 50000
+    payee: Rohit
+    category: shopping
+    note: shopping
+  - input: "got 5000 from family"
+    amount: 500000
+    direction: credit
+    payee: family
+  - input: "500 blinkit 300 groceries 200 Shopping"
+    amount: 50000
+    note: blinkit
+    parts: [[30000, groceries, groceries], [20000, shopping, Shopping]]
+  - input: "450 paneer"
+    amount: 45000
+    category: groceries
+    note: paneer
+
+  # --- dates anywhere in the message (the fixed "now" is a Sunday) ---
+  - input: "250 chai 10/12"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  - input: "250 chai 10-12"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  - input: "250 chai 10/12/2026"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  - input: "250 chai 10.12.2026"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  - input: "250 chai 2026-12-10"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  - input: "250 chai 10 dec"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  - input: "250 chai 10th December"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  - input: "250 chai DEC 10"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  - input: "250 chai 10dec"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  - input: "250 chai 10 Dec 2026"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  - input: "250 chai on 10 dec"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  - input: "250 chai 20 dec"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2025-12-20T08:30:00.000Z"
+  - input: "250 chai Friday"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-11T08:30:00.000Z"
+  - input: "250 chai on fri"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-11T08:30:00.000Z"
+  - input: "250 chai last friday"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-11T08:30:00.000Z"
+  - input: "250 chai sunday"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-13T08:30:00.000Z"
+  - input: "250 chai last sunday"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-06T08:30:00.000Z"
+  - input: "250 chai parso"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-11T08:30:00.000Z"
+  - input: "250 chai day before yesterday"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-11T08:30:00.000Z"
+  - input: "250 chai 2 days ago"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-11T08:30:00.000Z"
+  - input: "250 chai 1 week back"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-06T08:30:00.000Z"
+  - input: "10 dec 250 chai"
+    amount: 25000
+    category: eating_out
+    note: chai
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  # A year only when another number is the amount.
+  - input: "10 dec 2000 rent"
+    amount: 200000
+    category: bills
+    note: rent
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  - input: "500 to Rohit 10 dec"
+    amount: 50000
+    payee: Rohit
+    occurred_at: "2026-12-10T08:30:00.000Z"
+  - input: "500 blinkit 300 food 200 makeup 10 dec"
+    amount: 50000
+    note: blinkit
+    occurred_at: "2026-12-10T08:30:00.000Z"
+    parts: [[30000, eating_out, food], [20000, personal_care, makeup]]
+  # Not dates.
+  - input: "1/2 kg paneer 200"
+    amount: 20000
+    category: groceries
+    note: 1/2 kg paneer
+  - input: "250 sun cream"
+    amount: 25000
+    note: sun cream
+  - input: "250 chai 31/02"
+    amount: 25000
+    category: eating_out
+    note: chai 31/02
+
   # --- one payment over several categories ---
   - input: "500 blinkit 300 food 200 makeup"
     amount: 50000
@@ -253,3 +457,11 @@ cases:
     error: amount_out_of_range
   - input: "250.555 chai"
     error: no_amount
+  - input: "10 dec" # a date, but no amount
+    error: no_amount
+  - input: "250 chai 10.12" # 10.12 is also ₹10.12
+    error: multiple_amounts
+  - input: "250 chai 10/12/2027"
+    error: date_out_of_range
+  - input: "250 chai 10/12/1999"
+    error: date_out_of_range

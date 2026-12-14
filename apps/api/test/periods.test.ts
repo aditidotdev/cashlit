@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  localDate,
-  parseDateText,
-  periodBounds,
-  shiftLocalDays,
-  startOfLocalDay,
-  withLocalDate,
-} from "../src/ledger/periods";
+import { localDate, periodBounds, startOfLocalDay, withLocalDate } from "../src/ledger/periods";
 
 const IST = "Asia/Kolkata";
 const iso = (d: Date) => d.toISOString();
@@ -105,52 +98,6 @@ describe("periodBounds", () => {
     expect(iso(b.start)).toBe("2026-03-29T00:00:00.000Z");
     expect(iso(b.end)).toBe("2026-03-29T23:00:00.000Z");
   });
-});
-
-describe("shiftLocalDays", () => {
-  it("yesterday keeps the local time of day", () => {
-    // 14 Dec 00:30 IST → 13 Dec 00:30 IST
-    expect(iso(shiftLocalDays(new Date("2026-12-13T19:00:00Z"), 1, IST))).toBe(
-      "2026-12-12T19:00:00.000Z",
-    );
-  });
-
-  it("zero days is unchanged", () => {
-    const now = new Date("2026-12-13T04:30:00Z");
-    expect(iso(shiftLocalDays(now, 0, IST))).toBe(iso(now));
-  });
-});
-
-describe("parseDateText", () => {
-  const words = { today: 0, yesterday: 1, kal: 1 };
-  const sunday = new Date("2026-12-13T08:30:00Z"); // 13 Dec 2026, 14:00 IST
-  const jan = new Date("2027-01-05T08:30:00Z");
-  const parse = (text: string, now = sunday) => parseDateText(text, now, IST, words);
-
-  it.each([
-    ["today", { year: 2026, month: 12, day: 13 }],
-    ["Yesterday", { year: 2026, month: 12, day: 12 }],
-    ["kal", { year: 2026, month: 12, day: 12 }],
-    ["10/12", { year: 2026, month: 12, day: 10 }],
-    ["1-12", { year: 2026, month: 12, day: 1 }],
-    ["10.12.26", { year: 2026, month: 12, day: 10 }],
-    ["29/02/2028", { year: 2028, month: 2, day: 29 }],
-    [" 13/12 ", { year: 2026, month: 12, day: 13 }],
-  ])("%j", (text, date) => {
-    expect(parse(text)).toEqual(date);
-  });
-
-  it("without a year, a date later than today means last year", () => {
-    expect(parseDateText("28/12", jan, IST, words)).toEqual({ year: 2026, month: 12, day: 28 });
-    expect(parse("20/12")).toEqual({ year: 2025, month: 12, day: 20 });
-  });
-
-  it.each(["31/02", "29/02/2027", "0/12", "12/13", "tomorrow", "10/12/1", "abc", ""])(
-    "rejects %j",
-    (text) => {
-      expect(parse(text)).toBeNull();
-    },
-  );
 });
 
 describe("withLocalDate", () => {

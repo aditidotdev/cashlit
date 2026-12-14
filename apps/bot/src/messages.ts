@@ -129,7 +129,8 @@ export const HELP_REPLY = [
   "120 auto cash → paid in cash",
   "₹1,250.50 groceries card",
   "1.5k rent netbanking → ₹1,500",
-  "90 lunch yesterday → dated yesterday",
+  "200 transport → any category name works",
+  "90 lunch yesterday → dated yesterday (also 10/12, 10 dec, friday, 2 days ago)",
   "got 5000 from papa → money in, from papa",
   "500 blinkit 300 food 200 makeup → one payment, two categories",
   "500 blinkit 300 food rest makeup → the same, rest takes what's left",
@@ -178,6 +179,8 @@ export function unparseableReply({ reason, sums }: Pick<Unparseable, "reason" | 
       return 'I found more than one number, so I\'m not sure which is the amount. Use one number, e.g. "250 chai for two".\nFor one payment over several categories, send the total first, then each part with its name: "500 blinkit 300 food 200 makeup".';
     case "amount_out_of_range":
       return "The amount must be between ₹0.01 and ₹10,00,000.";
+    case "date_out_of_range":
+      return "That date can't be used: it's in the future or before 2000.";
     case "too_long":
       return "That message is too long (200 characters max).";
     default:
@@ -202,7 +205,7 @@ export function editPrompt(
     case "note":
       return "Send the new note (200 characters max), or - to remove it.\n/cancel to stop.";
     case "date":
-      return "Send the date, e.g. 10/12, 10/12/2026 or yesterday.\n/cancel to stop.";
+      return "Send the date, e.g. 10/12, 10 dec 2026, friday or yesterday.\n/cancel to stop.";
   }
 }
 
@@ -213,7 +216,7 @@ export function invalidInputReply(field: string): string {
     case "amountPaise":
       return "That's not an amount I can use. Try 300 or 1,250.50 (₹0.01 to ₹10,00,000).";
     case "dateText":
-      return "I couldn't read that date. Try 10/12, 10/12/2026 or yesterday.";
+      return "I couldn't read that date. Try 10/12, 10 dec 2026, friday or yesterday.";
     case "occurredAt":
       return "That date can't be used: it's in the future or before 2000.";
     case "note":

@@ -63,6 +63,7 @@ describe("quick log (text messages)", () => {
     ["no_amount", "I couldn't find an amount"],
     ["multiple_amounts", "more than one number"],
     ["amount_out_of_range", "between ₹0.01 and ₹10,00,000"],
+    ["date_out_of_range", "in the future or before 2000"],
     ["too_long", "too long"],
   ])("explains an unparseable message (%s)", async (reason, phrase) => {
     const { bot, sent } = setup(

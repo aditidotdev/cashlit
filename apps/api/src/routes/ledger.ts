@@ -1,8 +1,9 @@
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import { type AppConfig, kindFits } from "../config";
+import { parseDateText } from "../ledger/dates";
 import { formatPaise, parseAmountToPaise } from "../ledger/money";
-import { PERIODS, parseDateText, periodBounds, withLocalDate } from "../ledger/periods";
+import { PERIODS, periodBounds, withLocalDate } from "../ledger/periods";
 import {
   createPartsParser,
   type ParsedPart,
@@ -276,7 +277,7 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
     }
     if (dateText !== undefined) {
       const tz = config.ledger.display_timezone;
-      const date = parseDateText(dateText, now(), tz, config.quicklog.date_words);
+      const date = parseDateText(dateText, now(), tz, config.quicklog);
       if (date === null) throw new ValidationError("dateText");
       const current = await repo.get(id);
       if (!current) return reply.code(404).send({ error: "not_found" });

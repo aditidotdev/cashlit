@@ -187,6 +187,24 @@ describe("quicklog.yaml validation", () => {
     expect(() => parseQuicklog(r)).toThrow(/word "from" is also used elsewhere/);
   });
 
+  it("rejects a category keyword that is also a month, weekday or quantity", () => {
+    for (const w of ["may", "friday", "ago", "kg"]) {
+      const r = raw("quicklog.yaml");
+      r.category_keywords.eating_out.push(w);
+      expect(() => parseQuicklog(r)).toThrow(/is also in/);
+    }
+  });
+
+  it("rejects a month or weekday out of range, and a one-word phrase", () => {
+    const r = raw("quicklog.yaml");
+    r.months.dec = 13;
+    r.weekdays.sunday = 7;
+    r.date_phrases = { parso: 2 };
+    expect(() => parseQuicklog(r)).toThrow(/months/);
+    expect(() => parseQuicklog(r)).toThrow(/weekdays/);
+    expect(() => parseQuicklog(r)).toThrow(/date_phrases/);
+  });
+
   it("allows a credit word to double as a category keyword", () => {
     expect(() => parseQuicklog(raw("quicklog.yaml"))).not.toThrow();
     expect(raw("quicklog.yaml").credit_words).toContain("salary");

@@ -3,11 +3,14 @@
 #
 # All words are lower-case single words; the parser lower-cases input before matching.
 # A word may appear in only one of: payment_methods, date_words, category_keywords,
-# payee_markers, filler_words, currency_words, split_words
-# (credit_words may overlap with category_keywords, e.g. "salary").
+# payee_markers, filler_words, currency_words, split_words, quantity_words
+# (credit_words may overlap with category_keywords, e.g. "salary"). Weekdays, months
+# and the other date lists count as date_words here.
 
 # Any of these words makes the entry a credit (money in). A leading "+" does too.
-credit_words: [got, received, receive, recd, credited, salary, refund, cashback]
+credit_words: [got, received, receive, recd, credited, salary, income, refund, cashback]
+# ...unless it is part of one of these.
+not_credit_phrases: [income tax]
 
 # Dropped from the start of the note ("paid 500 to Rohit for movie" → note "movie").
 filler_words: [paid, spent, gave, sent, bought, for, on, at]
@@ -39,8 +42,79 @@ date_words:
   today: 0
   yesterday: 1
   kal: 1
+  parso: 2
+# The same for several words.
+date_phrases:
+  day before yesterday: 2
+# Dropped from the note when a date follows ("chai on monday" → note "chai").
+date_leads: ["on", dated]
 
-# Category slug → words that pick it. First matching word in the text wins.
+# Weekday names → 0 = Sunday … 6 = Saturday. The latest such day, today included;
+# after a last_word ("last friday") never today.
+last_words: [last]
+weekdays: { sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6 }
+# Only after a lead or a last_word: "on sun" is a day, "sun cream" is not.
+short_weekdays: { sun: 0, mon: 1, tue: 2, tues: 2, wed: 3, thu: 4, thurs: 4, fri: 5, sat: 6 }
+
+# Month names → number. Only next to a day: "10 dec", "dec 10".
+months:
+  january: 1
+  jan: 1
+  february: 2
+  feb: 2
+  march: 3
+  mar: 3
+  april: 4
+  apr: 4
+  may: 5
+  june: 6
+  jun: 6
+  july: 7
+  jul: 7
+  august: 8
+  aug: 8
+  september: 9
+  sept: 9
+  sep: 9
+  october: 10
+  oct: 10
+  november: 11
+  nov: 11
+  december: 12
+  dec: 12
+
+# "2 days ago": unit → days, then an ending.
+days_ago:
+  units: { day: 1, days: 1, din: 1, week: 7, weeks: 7 }
+  endings: [ago, back, pehle]
+
+# "1/2 kg" is half a kilo, not 1 February: no date is read before these.
+quantity_words:
+  [
+    kg,
+    kgs,
+    kilo,
+    g,
+    gm,
+    gms,
+    gram,
+    grams,
+    l,
+    ltr,
+    litre,
+    litres,
+    liter,
+    ml,
+    plate,
+    plates,
+    dozen,
+    packet,
+    packets,
+  ]
+
+# Category slug → extra words that pick it. First matching word in the text wins.
+# The names in categories.yaml work without being listed here, and win over these words.
+# Leave out shops you get refunds from: "refund from Amazon" needs Amazon as the payee.
 category_keywords:
   eating_out:
     [
@@ -63,6 +137,20 @@ category_keywords:
       burger,
       dosa,
       thali,
+      maggi,
+      noodles,
+      momos,
+      biryani,
+      idli,
+      paratha,
+      sandwich,
+      cake,
+      icecream,
+      chocolate,
+      chips,
+      lassi,
+      cafe,
+      canteen,
     ]
   groceries:
     [
@@ -77,8 +165,37 @@ category_keywords:
       fruits,
       milk,
       doodh,
+      kirana,
+      ration,
+      atta,
+      rice,
+      dal,
+      eggs,
+      bread,
+      butter,
+      curd,
+      dahi,
+      paneer,
     ]
-  transport: [auto, cab, uber, ola, rapido, taxi, metro, bus, train, irctc, petrol, diesel, fuel]
+  transport:
+    [
+      auto,
+      cab,
+      uber,
+      ola,
+      rapido,
+      taxi,
+      metro,
+      bus,
+      train,
+      irctc,
+      petrol,
+      diesel,
+      fuel,
+      rickshaw,
+      parking,
+      toll,
+    ]
   bills: [rent]
   electricity: [electricity, bijli]
   mobile_internet: [recharge, wifi, broadband, internet, jio, airtel]
@@ -98,13 +215,18 @@ category_keywords:
       soap,
       shampoo,
       toiletries,
+      dress,
+      saree,
+      jacket,
+      sandals,
+      bag,
     ]
   medicines: [medicine, medicines, pharmacy, chemist, tablets]
   doctor: [doctor, clinic, hospital, test, checkup]
   fitness: [gym, yoga]
   personal_care: [haircut, salon, parlour, makeup, cosmetics, skincare, lipstick]
   entertainment: [movie, movies, cinema, concert, tickets, outing, party]
-  travel: [flight, hotel, trip]
+  travel: [flight, flights, hotel, hostel, trip]
   education: [course, fees, tuition, book, books, stationery]
   family: [gift]
   other_expense: [repair, repairs, plumber, electrician]

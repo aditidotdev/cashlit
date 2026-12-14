@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { loadAppConfig } from "../src/config";
+import { flattenCategories, kindFits, loadAppConfig } from "../src/config";
 import { createPartsParser, createQuickLogParser } from "../src/ledger/quicklog";
 
 interface Case {
@@ -81,9 +81,17 @@ describe("quick-log parser edges", () => {
     for (const c of cases.filter((x) => x.category)) {
       const r = parseQuickLog(c.input, NOW);
       if (!r.ok) throw new Error(`case ${c.input} failed`);
-      expect(kinds.get(r.categorySlug as string)).toBe(
-        r.direction === "debit" ? "expense" : "income",
-      );
+      expect(kindFits(kinds.get(r.categorySlug as string) as string, r.direction)).toBe(true);
+    }
+  });
+
+  const typed = flattenCategories(config.categories).flatMap((c) =>
+    c.name.split(/[/&,]/).map((name) => [name.trim(), c.slug, c.kind] as const),
+  );
+  it.each(typed)("the name %j picks %s in any case", (name, slug, kind) => {
+    const sign = kind === "income" ? "+" : "";
+    for (const text of [name, name.toLowerCase(), name.toUpperCase()]) {
+      expect(parseQuickLog(`${sign}250 ${text}`, NOW)).toMatchObject({ categorySlug: slug });
     }
   });
 

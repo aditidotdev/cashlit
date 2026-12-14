@@ -1,9 +1,15 @@
 import { z } from "zod";
 import { firstDuplicate, slug, word } from "./schemas";
 
+const daysBack = z.number().int().min(0).max(31);
+const weekday = z.number().int().min(0).max(6);
+/** Lower-case words separated by single spaces. */
+const phrase = z.string().regex(/^[^\sA-Z]+( [^\sA-Z]+)+$/, "must be two or more lower-case words");
+
 export const quicklogSchema = z
   .strictObject({
     credit_words: z.array(word),
+    not_credit_phrases: z.array(phrase),
     filler_words: z.array(word).default([]),
     currency_words: z.array(word).default([]),
     payee_markers: z.strictObject({
@@ -16,7 +22,19 @@ export const quicklogSchema = z
     }),
     payment_methods: z.record(slug, z.array(word).min(1)),
     default_payment_method: slug,
-    date_words: z.record(word, z.number().int().min(0).max(31)),
+    date_words: z.record(word, daysBack),
+    date_phrases: z.record(phrase, daysBack),
+    date_leads: z.array(word),
+    last_words: z.array(word),
+    /** 0 = Sunday … 6 = Saturday. */
+    weekdays: z.record(word, weekday),
+    short_weekdays: z.record(word, weekday),
+    months: z.record(word, z.number().int().min(1).max(12)),
+    days_ago: z.strictObject({
+      units: z.record(word, z.number().int().min(1).max(31)),
+      endings: z.array(word),
+    }),
+    quantity_words: z.array(word),
     category_keywords: z.record(slug, z.array(word).min(1)),
   })
   .superRefine((cfg, ctx) => {
@@ -25,7 +43,15 @@ export const quicklogSchema = z
 
     // A word must mean one thing to the parser.
     const methodWords = Object.values(cfg.payment_methods).flat();
-    const dateWords = Object.keys(cfg.date_words);
+    const dateWords = [
+      ...Object.keys(cfg.date_words),
+      ...Object.keys(cfg.weekdays),
+      ...Object.keys(cfg.short_weekdays),
+      ...Object.keys(cfg.months),
+      ...Object.keys(cfg.days_ago.units),
+      ...cfg.days_ago.endings,
+      ...cfg.last_words,
+    ];
     const keywordWords = Object.values(cfg.category_keywords).flat();
     const markerWords = [...cfg.payee_markers.credit, ...cfg.payee_markers.debit];
 
@@ -39,6 +65,7 @@ export const quicklogSchema = z
       ["filler_words", cfg.filler_words],
       ["currency_words", cfg.currency_words],
       ["split_words", splitWords],
+      ["quantity_words", cfg.quantity_words],
     ];
     for (const [name, words] of groups) {
       const dup = firstDuplicate(words);

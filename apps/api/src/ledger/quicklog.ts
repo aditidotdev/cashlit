@@ -1,6 +1,7 @@
-import { type AppConfig, flattenCategories } from "../config";
+import { type AppConfig, flattenCategories, kindFits } from "../config";
+import { findDate } from "./dates";
 import { parseAmountToPaise } from "./money";
-import { shiftLocalDays } from "./periods";
+import { addDays, isoDay, localDate, withLocalDate } from "./periods";
 import type { Direction } from "./repo";
 
 /**
@@ -18,6 +19,8 @@ export type QuickLogFailure =
   | "no_amount"
   | "multiple_amounts"
   | "amount_out_of_range"
+  /** The date is in the future, or before 2000. */
+  | "date_out_of_range"
   /** Split payments: the parts don't add up to the total. */
   | "parts_mismatch"
   /** "rest" was used, but the other parts already reach the total. */
@@ -28,7 +31,7 @@ export type QuickLogFailure =
 /** One category's share of a split payment. */
 export interface ParsedPart {
   amountPaise: number;
-  /** null when no keyword matched. */
+  /** null when no category name or keyword matched. */
   categorySlug: string | null;
   /** The words that name the part ("makeup"). */
   label: string;
@@ -50,7 +53,7 @@ export interface QuickLogParsed {
   amountPaise: number;
   direction: Direction;
   paymentMethod: string;
-  /** null when no keyword matched (the bot then offers the category picker), or when split. */
+  /** null when nothing matched (the bot then offers the category picker), or when split. */
   categorySlug: string | null;
   payeeName: string | null;
   note: string | null;
@@ -70,6 +73,7 @@ export type PartsParser = (
 ) => { ok: true; parts: ParsedPart[] } | QuickLogError;
 
 const MAX_PAYEE_WORDS = 3;
+const EARLIEST_YEAR = 2000;
 /** Punctuation trimmed from the ends of a word before matching ("chai." → "chai"). */
 const EDGE_PUNCT = /^[.,!?;:()"'[\]]+|[.,!?;:()"'[\]]+$/g;
 const NEGATIVE = /^-\s*(?:₹|rs\.?)?\d/i;
@@ -86,12 +90,26 @@ interface Token {
   word: string;
 }
 
+/** "Personal care " → ["personal", "care"] */
+const wordsOf = (text: string): string[] =>
+  text
+    .normalize("NFKC")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length > 0);
+
 /** The word lists and the steps both parsers share. */
 function createVocabulary(config: AppConfig) {
   const q = config.quicklog;
   const limits = config.ledger.limits;
 
-  const kindBySlug = new Map(flattenCategories(config.categories).map((c) => [c.slug, c.kind]));
+  const categories = flattenCategories(config.categories);
+  const bySlug = new Map(categories.map((c) => [c.slug, c]));
+  // "Eating out / Ordered" can be typed as "eating out" or "ordered". Longest first.
+  const names = categories
+    .flatMap((c) => c.name.split(/[/&,]/).map((n) => ({ slug: c.slug, words: wordsOf(n) })))
+    .filter((n) => n.words.length > 0)
+    .sort((a, b) => b.words.length - a.words.length);
   const methodByWord = new Map<string, string>();
   for (const [method, words] of Object.entries(q.payment_methods)) {
     for (const w of words) methodByWord.set(w, method);
@@ -100,8 +118,8 @@ function createVocabulary(config: AppConfig) {
   for (const [slug, words] of Object.entries(q.category_keywords)) {
     for (const w of words) keywordSlug.set(w, slug);
   }
-  const daysBack = new Map(Object.entries(q.date_words));
   const creditWords = new Set(q.credit_words);
+  const notCreditPhrases = q.not_credit_phrases.map(wordsOf);
   const fillerWords = new Set(q.filler_words);
   const currencyWords = new Set(q.currency_words);
   const creditMarkers = new Set(q.payee_markers.credit);
@@ -112,7 +130,6 @@ function createVocabulary(config: AppConfig) {
   /** Words that end a payee name ("to Rohit for movie" → "Rohit"). */
   const stopsPayee = (w: string) =>
     methodByWord.has(w) ||
-    daysBack.has(w) ||
     keywordSlug.has(w) ||
     creditWords.has(w) ||
     fillerWords.has(w) ||
@@ -149,12 +166,47 @@ function createVocabulary(config: AppConfig) {
       .trim();
   }
 
-  const expenseSlug = (words: Token[]): string | null => {
-    for (const t of words) {
-      const slug = keywordSlug.get(t.word);
-      if (slug !== undefined && kindBySlug.get(slug) === "expense") return slug;
+  const phraseAt = (tokens: Token[], i: number, words: string[]) =>
+    words.every((w, k) => tokens[i + k]?.word === w);
+
+  /** The category name that starts at token `i`. */
+  const nameAt = (tokens: Token[], i: number) => names.find((n) => phraseAt(tokens, i, n.words));
+
+  /**
+   * The category the words name: the first category name, else the first keyword.
+   * A sub-category wins over its own parent ("electricity bills"). Only kinds that
+   * pass `fits` count. `nameTokens` are the positions of all names that fit.
+   */
+  function categoryOf(
+    tokens: Token[],
+    fits: (kind: string) => boolean,
+  ): { slug: string | null; nameTokens: number[] } {
+    const usable = (slug: string | undefined): slug is string =>
+      slug !== undefined && fits(bySlug.get(slug)?.kind ?? "");
+    const named: string[] = [];
+    const nameTokens: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const name = nameAt(tokens, i);
+      if (!name || !usable(name.slug)) continue;
+      named.push(name.slug);
+      nameTokens.push(...name.words.map((_, k) => i + k));
+      i += name.words.length - 1;
     }
-    return null;
+    const slugs = [...named, ...tokens.map((t) => keywordSlug.get(t.word)).filter(usable)];
+    const first = slugs[0];
+    const child = slugs.find((s) => bySlug.get(s)?.parentSlug === first);
+    return { slug: child ?? first ?? null, nameTokens };
+  }
+
+  /** "income" means money in, but not in "income tax". */
+  const isCredit = (tokens: Token[]): boolean => {
+    const exempt = new Set<number>();
+    tokens.forEach((_, i) => {
+      for (const p of notCreditPhrases) {
+        if (phraseAt(tokens, i, p)) p.forEach((_w, k) => void exempt.add(i + k));
+      }
+    });
+    return tokens.some((t, i) => creditWords.has(t.word) && !exempt.has(i));
   };
 
   /**
@@ -209,7 +261,7 @@ function createVocabulary(config: AppConfig) {
         const own = words(labels[i] as number[]);
         return {
           amountPaise: m.paise ?? totalPaise - given,
-          categorySlug: expenseSlug(own),
+          categorySlug: categoryOf(own, (kind) => kind === "expense").slug,
           label: labelOf(own).slice(0, limits.max_note_chars),
         };
       }),
@@ -220,8 +272,9 @@ function createVocabulary(config: AppConfig) {
   return {
     methodByWord,
     keywordSlug,
-    kindBySlug,
-    daysBack,
+    nameAt,
+    categoryOf,
+    isCredit,
     creditWords,
     fillerWords,
     currencyWords,
@@ -276,8 +329,9 @@ export function createQuickLogParser(config: AppConfig): QuickLogParser {
   const {
     methodByWord,
     keywordSlug,
-    kindBySlug,
-    daysBack,
+    nameAt,
+    categoryOf,
+    isCredit,
     creditWords,
     fillerWords,
     currencyWords,
@@ -299,11 +353,27 @@ export function createQuickLogParser(config: AppConfig): QuickLogParser {
     const tokens = tokenize(trimmed);
     const used = new Array<boolean>(tokens.length).fill(false);
 
-    // 1. Amount: the only number, or the first one when the rest are parts of it.
+    // 1. Date, first: the 10 in "10 dec" is not an amount.
+    const found = findDate(
+      tokens.map((t) => t.word),
+      now,
+      tz,
+      q,
+      {
+        onlyDate: false,
+        // "10 dec 2026 250 chai" has a year; in "10 dec 2000 rent" the 2000 is the amount.
+        allowYear: (indexes, year) =>
+          tokens.some((t, i) => i !== year && !indexes.includes(i) && amountOf(t.raw)),
+      },
+    );
+    for (const i of found?.indexes ?? []) used[i] = true;
+
+    // 2. Amount: the only number, or the first one when the rest are parts of it.
     // A lone "+" before it, or a "+" prefix, means money in.
     let plusSign = false;
     const amounts: { index: number; paise: number }[] = [];
     tokens.forEach((t, i) => {
+      if (used[i]) return;
       if (t.raw === "+") {
         if (amounts.length === 0) plusSign = true; // later ones join parts: "300 food + 200 makeup"
         used[i] = true;
@@ -330,10 +400,16 @@ export function createQuickLogParser(config: AppConfig): QuickLogParser {
       return { ok: false, reason: "amount_out_of_range" };
     }
     used[amount.index] = true;
+    if (found) {
+      const latest = addDays(localDate(now, tz), limits.max_future_days);
+      if (found.date.year < EARLIEST_YEAR || isoDay(found.date) > isoDay(latest)) {
+        return { ok: false, reason: "date_out_of_range" };
+      }
+    }
     const markers = isSplit ? [...amounts.slice(1), ...rest].sort((a, b) => a.index - b.index) : [];
     for (const m of markers) used[m.index] = true;
 
-    // 2. Payee: the words after the first marker ("from papa", "to Rohit").
+    // 3. Payee: the words after the first marker ("from papa", "to Rohit").
     let payeeName: string | null = null;
     let markerDirection: Direction | null = null;
     const markerIndex = tokens.findIndex(
@@ -345,6 +421,8 @@ export function createQuickLogParser(config: AppConfig): QuickLogParser {
       for (let j = markerIndex + 1; j < tokens.length && words.length < MAX_PAYEE_WORDS; j++) {
         const t = tokens[j] as Token;
         if (used[j] || t.word.length === 0 || stopsPayee(t.word) || amountOf(t.raw)) break;
+        // "to Rohit shopping" → Rohit, but "from family" → family.
+        if (words.length > 0 && nameAt(tokens, j)) break;
         words.push(t.raw.replace(EDGE_PUNCT, ""));
         used[j] = true;
       }
@@ -355,29 +433,27 @@ export function createQuickLogParser(config: AppConfig): QuickLogParser {
       used[markerIndex] = true; // a dangling "to"/"from" is dropped too
     }
 
-    // 3. Direction.
-    const hasCreditWord = tokens.some((t) => creditWords.has(t.word));
+    // 4. Direction.
+    const hasCreditWord = isCredit(tokens);
     // "500 from blinkit 300 food 200 makeup" is an order: money in is never split.
     const fromMeansCredit = markerDirection === "credit" && !isSplit;
     const direction: Direction = plusSign || hasCreditWord || fromMeansCredit ? "credit" : "debit";
     if (isSplit && direction === "credit") return { ok: false, reason: "multiple_amounts" };
-    const wantedKind = direction === "debit" ? "expense" : "income";
 
-    // 4. Method, date and category (of the whole payment, unless it is split); mark the words that don't belong in the note.
+    // 5. Category (of the whole payment, unless it is split). Its words stay in the note.
+    const free = tokens.map((t, i) => (used[i] ? { raw: "", word: "" } : t));
+    const category = isSplit
+      ? { slug: null, nameTokens: [] }
+      : categoryOf(free, (kind) => kindFits(kind, direction));
+
+    // 6. Method; mark the words that don't belong in the note.
     let paymentMethod: string | null = null;
-    let days: number | null = null;
-    let categorySlug: string | null = null;
+    const inName = new Set(category.nameTokens); // "cash withdrawal" isn't paid in cash
     tokens.forEach((t, i) => {
-      if (used[i]) return;
+      if (used[i] || inName.has(i)) return;
       const method = methodByWord.get(t.word);
       if (method !== undefined) {
         paymentMethod ??= method;
-        used[i] = true;
-        return;
-      }
-      const back = daysBack.get(t.word);
-      if (back !== undefined) {
-        days ??= back;
         used[i] = true;
         return;
       }
@@ -385,17 +461,11 @@ export function createQuickLogParser(config: AppConfig): QuickLogParser {
         used[i] = true;
         return;
       }
-      const slug = keywordSlug.get(t.word);
-      if (slug !== undefined) {
-        // Keywords stay in the note; the first one that fits the direction wins.
-        if (categorySlug === null && kindBySlug.get(slug) === wantedKind) categorySlug = slug;
-        return;
-      }
       // Pure credit verbs ("got", "received") add nothing to the note.
-      if (creditWords.has(t.word)) used[i] = true;
+      if (creditWords.has(t.word) && !keywordSlug.has(t.word) && !nameAt(tokens, i)) used[i] = true;
     });
 
-    // 5. Parts: the words around each further number. They leave the note.
+    // 7. Parts: the words around each further number. They leave the note.
     let parts: ParsedPart[] = [];
     if (isSplit) {
       const read = readParts(tokens, used, amount.index + 1, markers, amount.paise, true);
@@ -403,10 +473,9 @@ export function createQuickLogParser(config: AppConfig): QuickLogParser {
       if (!("parts" in read)) return read;
       parts = read.parts;
       for (const i of read.labelTokens) used[i] = true;
-      categorySlug = null;
     }
 
-    // 6. Note: what's left, minus leading filler ("paid … for movie" → "movie").
+    // 8. Note: what's left, minus leading filler ("paid … for movie" → "movie").
     const left = tokens.filter((t, i) => !used[i] && !(isSplit && isJoiner(t)));
     while (left.length > 0 && fillerWords.has((left[0] as Token).word)) left.shift();
     const note = left
@@ -420,10 +489,10 @@ export function createQuickLogParser(config: AppConfig): QuickLogParser {
       amountPaise: amount.paise,
       direction,
       paymentMethod: paymentMethod ?? q.default_payment_method,
-      categorySlug,
+      categorySlug: category.slug,
       payeeName,
       note: note.length > 0 ? note.slice(0, limits.max_note_chars) : null,
-      occurredAt: days === null || days === 0 ? now : shiftLocalDays(now, days, tz),
+      occurredAt: found ? withLocalDate(now, found.date, tz) : now,
       parts,
     };
   };
