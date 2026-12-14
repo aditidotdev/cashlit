@@ -6,8 +6,17 @@ import {
   childCategoryKeyboard,
   editKeyboard,
   methodKeyboard,
+  partCategoryKeyboard,
+  partsKeyboard,
 } from "../keyboards";
-import { editPrompt, invalidInputReply, TOAST, transactionText } from "../messages";
+import {
+  editPrompt,
+  invalidInputReply,
+  partText,
+  TOAST,
+  transactionText,
+  unparseableReply,
+} from "../messages";
 import { handleBulkAction } from "./export";
 import { handleReviewAction } from "./review";
 import { editInPlace, type HandlerDeps, showTransaction } from "./shared";
@@ -48,6 +57,7 @@ async function toastForError(
 ): Promise<string> {
   if (err instanceof ApiError && err.code === "not_found") return TOAST.gone;
   if (err instanceof ApiError && err.code === "reconciled") return TOAST.reconciled;
+  if (err instanceof ApiError && err.code === "split") return TOAST.split;
   if (err instanceof ApiError && err.code === "deleted") {
     // Show the entry as undone so its [Restore] button is right there.
     try {
@@ -82,6 +92,7 @@ async function handle(
   const save = async (patch: TransactionPatch): Promise<string> => {
     const result = await api.updateTransaction(action.txId, patch);
     if (result.kind === "invalid") return invalidInputReply(result.field);
+    if (result.kind === "unparseable") return unparseableReply(result);
     await showTransaction(ctx, result.transaction, deps);
     return TOAST.updated;
   };
@@ -102,7 +113,7 @@ async function handle(
     case "edit": {
       const t = await loadActive();
       if (!t) return TOAST.undoneFirst;
-      await editInPlace(ctx, transactionText(t, deps.now()), editKeyboard(t.id));
+      await editInPlace(ctx, transactionText(t, deps.now()), editKeyboard(t));
       return undefined;
     }
 
@@ -114,6 +125,14 @@ async function handle(
     case "pickCategory": {
       const t = await loadActive();
       if (!t) return TOAST.undoneFirst;
+      if (t.parts.length > 0) {
+        await editInPlace(
+          ctx,
+          `${transactionText(t, deps.now())}\n\nWhich part?`,
+          partsKeyboard(t),
+        );
+        return undefined;
+      }
       const categories = await api.listCategories(t.direction);
       await editInPlace(
         ctx,
@@ -136,6 +155,31 @@ async function handle(
       );
       return undefined;
     }
+
+    case "pickPart":
+    case "pickPartChild": {
+      const t = await loadActive();
+      if (!t) return TOAST.undoneFirst;
+      const part = t.parts.find((p) => p.position === action.position);
+      if (!part) return TOAST.expired; // the split was changed or removed
+      const categories = await api.listCategories(t.direction);
+      const parent =
+        action.type === "pickPartChild"
+          ? categories.find((c) => c.id === action.parentId && c.parentId === null)
+          : undefined;
+      if (action.type === "pickPartChild" && !parent) return TOAST.expired;
+      await editInPlace(
+        ctx,
+        `${transactionText(t, deps.now())}\n\nPick a category for ${partText(part)}`,
+        partCategoryKeyboard(t.id, part.position, categories, parent),
+      );
+      return undefined;
+    }
+
+    case "setPartCategory":
+      return save({
+        partCategory: { position: action.position, categoryId: action.categoryId },
+      });
 
     case "setCategory":
       return save({ categoryId: action.categoryId });
@@ -165,7 +209,7 @@ async function handle(
             chatId: message.chat.id,
             messageId: message.message_id,
           });
-          await ctx.reply(editPrompt(action.field));
+          await ctx.reply(editPrompt(action.field, t));
           return undefined;
         }
       }

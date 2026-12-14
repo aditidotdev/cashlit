@@ -184,7 +184,7 @@ describe("Edit menu", () => {
       ["🏷️ Category", "💰 Amount"],
       ["💳 Method", "📝 Note"],
       ["📅 Date", "🔁 In/Out"],
-      ["✅ Done"],
+      ["✂️ Split", "✅ Done"],
     ]);
   });
 

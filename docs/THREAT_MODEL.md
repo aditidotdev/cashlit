@@ -57,7 +57,7 @@ Version 4 · Stage 2A · 14 Dec 2026. Review at the end of every stage and in fu
 
 ## Accepted risks
 
-1. **Unencrypted laptop disk** (T6, D-009) until the always-on mini PC with full-disk encryption. Decided: manual entries are allowed on the laptop, with the `note` field encrypted in code; no bank SMS or full account numbers until the mini PC. Statements are allowed from Stage 2A (D-027): amounts, dates, categories and reference numbers are then readable on a stolen laptop, and a deleted file may be recoverable from the SSD.
+1. **Unencrypted laptop disk** (T6, D-009) until the always-on mini PC with full-disk encryption. Decided: manual entries are allowed on the laptop, with the `note` field and the labels of split payments encrypted in code; no bank SMS or full account numbers until the mini PC. Statements are allowed from Stage 2A (D-027): amounts, dates, categories and reference numbers are then readable on a stolen laptop, and a deleted file may be recoverable from the SSD.
 2. **Telegram sees chat content** (T8). Keep messages to categories and totals.
 3. **A single laptop is a single point of failure** until backups exist (Stage 8).
 4. **Export CSVs sit in Gmail unencrypted** (T16, D-025). The only new outbound connection is SMTP to `smtp.gmail.com:465`, made only when `/export` is pressed. Delete export emails after saving the file; revoke the app password if the laptop is lost.

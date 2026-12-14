@@ -6,7 +6,8 @@
 #   direction: debit, method: upi, category: null, payee: null, note: null,
 #   occurred_at: the fixed "now"
 # `amount` is in paise (₹1 = 100).
-# Failure cases give only `error`.
+# Failure cases give only `error`, and `sums: [parts, total]` when the parts don't add up.
+# `parts` (default: none) are [amount, category, label].
 
 cases:
   # --- everyday debits ---
@@ -157,7 +158,85 @@ cases:
     category: chai_snacks
     note: tea
 
+  # --- one payment over several categories ---
+  - input: "500 blinkit 300 food 200 makeup"
+    amount: 50000
+    note: blinkit
+    parts: [[30000, food, food], [20000, personal_care, makeup]]
+  - input: "500 blinkit food 300 makeup 200"
+    amount: 50000
+    note: blinkit
+    parts: [[30000, food, food], [20000, personal_care, makeup]]
+  - input: "500 blinkit 300 food rest makeup"
+    amount: 50000
+    note: blinkit
+    parts: [[30000, food, food], [20000, personal_care, makeup]]
+  - input: "500 blinkit food 300 rest makeup"
+    amount: 50000
+    note: blinkit
+    parts: [[30000, food, food], [20000, personal_care, makeup]]
+  - input: "Blinkit ₹500: ₹300 for food, and ₹200 on makeup."
+    amount: 50000
+    note: Blinkit
+    parts: [[30000, food, food], [20000, personal_care, makeup]]
+  - input: "500 blinkit 300 food + 200 makeup"
+    amount: 50000
+    note: blinkit
+    parts: [[30000, food, food], [20000, personal_care, makeup]]
+  - input: "500 blinkit 300 food +200 makeup"
+    amount: 50000
+    note: blinkit
+    parts: [[30000, food, food], [20000, personal_care, makeup]]
+  - input: "500 blinkit 300 food 200 makeup card yesterday"
+    amount: 50000
+    method: card
+    note: blinkit
+    occurred_at: "2026-12-12T08:30:00.000Z"
+    parts: [[30000, food, food], [20000, personal_care, makeup]]
+  - input: "500 from Blinkit 300 food 200 makeup"
+    amount: 50000
+    note: Blinkit
+    parts: [[30000, food, food], [20000, personal_care, makeup]]
+  - input: "1.5k amazon 999.50 red shoes 400 gift wrap 100.50 xyz"
+    amount: 150000
+    note: amazon
+    parts: [[99950, clothes, red shoes], [40000, gifts_given, gift wrap], [10050, null, xyz]]
+  - input: "500 food 300 makeup 200"
+    amount: 50000
+    parts: [[30000, food, food], [20000, personal_care, makeup]]
+  # With a single number, "rest" is an ordinary word.
+  - input: "800 rest house"
+    amount: 80000
+    note: rest house
+
   # --- failures ---
+  - input: "500 blinkit 300 food 180 makeup"
+    error: parts_mismatch
+    sums: [48000, 50000]
+  - input: "500 blinkit 300 food 250 makeup"
+    error: parts_mismatch
+    sums: [55000, 50000]
+  - input: "500 blinkit 500 food rest makeup"
+    error: nothing_left
+    sums: [50000, 50000]
+  - input: "500 1 a 1 b 1 c 1 d 1 e 1 f 1 g 1 h 1 i 1 j rest k"
+    error: too_many_parts
+  - input: "300 food 200 makeup" # no total
+    error: multiple_amounts
+  - input: "500 300 200"
+    error: multiple_amounts
+  - input: "500 blinkit 300 food rest" # what is the rest?
+    error: multiple_amounts
+  - input: "500 blinkit food 300 makeup rest"
+    error: multiple_amounts
+  - input: "500 blinkit 100 food rest makeup rest milk"
+    error: multiple_amounts
+  - input: "500 blinkit 500 food 0 makeup"
+    error: amount_out_of_range
+  - input: "got 500 from papa 300 food 200 makeup" # money in is never split
+    error: multiple_amounts
+  - input: "+500 blinkit 300 food 200 makeup"
+    error: multiple_amounts
   - input: "hello"
     error: no_amount
   - input: ""

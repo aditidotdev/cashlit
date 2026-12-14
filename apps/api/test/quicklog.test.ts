@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { loadAppConfig } from "../src/config";
-import { createQuickLogParser } from "../src/ledger/quicklog";
+import { createPartsParser, createQuickLogParser } from "../src/ledger/quicklog";
 
 interface Case {
   input: string;
@@ -16,6 +16,8 @@ interface Case {
   payee?: string;
   note?: string;
   occurred_at?: string;
+  parts?: [amount: number, category: string | null, label: string][];
+  sums?: [parts: number, total: number];
 }
 
 const NOW = new Date("2026-12-13T08:30:00Z"); // Sunday 13 Dec 2026, 14:00 IST
@@ -34,7 +36,11 @@ describe("quick-log cases (quicklog.cases.yaml)", () => {
   it.each(cases.map((c) => [c.input, c] as const))("%j", (_input, c) => {
     const result = parseQuickLog(c.input, NOW);
     if (c.error) {
-      expect(result).toEqual({ ok: false, reason: c.error });
+      expect(result).toEqual({
+        ok: false,
+        reason: c.error,
+        ...(c.sums && { sums: { partsPaise: c.sums[0], totalPaise: c.sums[1] } }),
+      });
       return;
     }
     expect(result).toEqual({
@@ -46,6 +52,11 @@ describe("quick-log cases (quicklog.cases.yaml)", () => {
       payeeName: c.payee ?? null,
       note: c.note ?? null,
       occurredAt: c.occurred_at ? new Date(c.occurred_at) : NOW,
+      parts: (c.parts ?? []).map(([amountPaise, categorySlug, label]) => ({
+        amountPaise,
+        categorySlug,
+        label,
+      })),
     });
   });
 });
@@ -89,5 +100,53 @@ describe("quick-log parser edges", () => {
     const a = parseQuickLog("got 5000 from papa", NOW);
     parseQuickLog("250 chai cash yesterday", NOW);
     expect(parseQuickLog("got 5000 from papa", NOW)).toEqual(a);
+  });
+});
+
+describe("parts of a known total (the Split button)", () => {
+  const parseParts = createPartsParser(config);
+  const split = [
+    { amountPaise: 30_000, categorySlug: "food", label: "food" },
+    { amountPaise: 20_000, categorySlug: "personal_care", label: "makeup" },
+  ];
+
+  it.each([
+    "300 food 200 makeup",
+    "food 300 makeup 200",
+    "300 food, rest makeup",
+    "food 300 rest makeup",
+    "500 300 food 200 makeup",
+    "500 blinkit 300 food 200 makeup",
+    "500 blinkit food 300 makeup 200",
+  ])("%j", (text) => {
+    expect(parseParts(text, 50_000)).toEqual({ ok: true, parts: split });
+  });
+
+  it("keeps a label of several words written before its number", () => {
+    expect(parseParts("face cream 200 milk 300", 50_000)).toMatchObject({
+      parts: [{ label: "face cream" }, { label: "milk", categorySlug: "groceries" }],
+    });
+  });
+
+  it("can't read a total it wasn't asked about", () => {
+    const sums = { partsPaise: 50_000, totalPaise: 60_000 };
+    expect(parseParts("300 food 200 makeup", 60_000)).toEqual({
+      ok: false,
+      reason: "parts_mismatch",
+      sums,
+    });
+  });
+
+  it.each([
+    ["", "empty"],
+    ["x".repeat(201), "too_long"],
+    ["food", "too_few_parts"],
+    ["500 food", "too_few_parts"],
+    ["300 200", "multiple_amounts"],
+    ["rest food rest makeup", "multiple_amounts"],
+    ["500 food 0 makeup", "amount_out_of_range"],
+    ["500 food rest makeup", "nothing_left"],
+  ])("refuses %j: %s", (text, reason) => {
+    expect(parseParts(text, 50_000)).toMatchObject({ ok: false, reason });
   });
 });

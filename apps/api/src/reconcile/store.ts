@@ -187,7 +187,9 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     const payee = bankPayee(d);
     const sameAccount =
       d.method !== UNKNOWN_METHOD && accountForMethod(config.ledger, d.method) === rules.account;
-    const categoryId = entry.category === null ? await categoryFor(d.kind) : null;
+    // A split entry has no category of its own, and must not get one.
+    const unfiled = entry.category === null && entry.parts.length === 0;
+    const categoryId = unfiled ? await categoryFor(d.kind) : null;
     await repo.update(
       id,
       {
@@ -444,8 +446,17 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
       await enrichEntry(entry.id, facts(line), details);
       const mine = await repo.get(entry.id);
       const filed = copy.category?.id;
-      if (mine?.category === null && usable.has(filed)) {
-        await repo.update(entry.id, { categoryId: filed }, actor);
+      if (mine?.category === null && mine.parts.length === 0) {
+        if (copy.parts.length > 0) {
+          const parts = copy.parts.map((p) => ({
+            amountPaise: p.amountPaise,
+            categoryId: usable.has(p.category?.id) ? (p.category?.id ?? null) : null,
+            label: p.label,
+          }));
+          await repo.update(entry.id, { parts }, actor);
+        } else if (usable.has(filed)) {
+          await repo.update(entry.id, { categoryId: filed }, actor);
+        }
       }
       await tx
         .update(statementLines)

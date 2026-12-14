@@ -4,7 +4,7 @@
  * memory, so a restart just forgets it: the next message is then a normal quick log.
  */
 
-export type EditKind = "amount" | "note" | "date";
+export type EditKind = "amount" | "note" | "date" | "split";
 
 export type PendingData =
   | {

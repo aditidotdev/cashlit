@@ -85,7 +85,7 @@ export function registerErrorHandler(app: App): void {
     }
     if (err instanceof LedgerError) {
       if (err.code === "not_found") return reply.code(404).send({ error: "not_found" });
-      if (err.code === "deleted" || err.code === "reconciled") {
+      if (err.code === "deleted" || err.code === "reconciled" || err.code === "split") {
         return reply.code(409).send({ error: err.code });
       }
       return reply.code(400).send({ error: "invalid", field: err.field ?? "body" });

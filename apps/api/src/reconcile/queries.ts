@@ -145,6 +145,12 @@ export function createReconcileQueries(
             and(
               isNull(transactions.deletedAt),
               isNull(transactions.categoryId),
+              // A split entry counts only while one of its parts has no category.
+              sql`(not exists (select 1 from transaction_parts pt
+                    where pt.transaction_id = "transactions"."id" and pt.deleted_at is null)
+                  or exists (select 1 from transaction_parts pt
+                    where pt.transaction_id = "transactions"."id" and pt.deleted_at is null
+                      and pt.category_id is null))`,
               sql`${statementLines.isHistory} is not true`,
               sql`not exists (select 1 from ${reviewItems} r
                   where r.transaction_id = "transactions"."id" and r.resolved_at is null)`,

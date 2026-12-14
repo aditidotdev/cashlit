@@ -20,6 +20,7 @@ export const CSV_COLUMNS = [
   "source",
   "ref_no",
   "id",
+  "part",
 ] as const;
 
 /**
@@ -53,30 +54,52 @@ export function istDateTime(d: Date): string {
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
 
+/** What one CSV row covers: a whole entry, or one part of a split one. */
+interface CsvSlice {
+  t: TransactionView;
+  amountPaise: number;
+  category: CategoryRef | null;
+  note: string | null;
+  part: string | null;
+}
+
 /**
- * Builds the CSV text. Starts with a UTF-8 byte-order mark so Excel shows ₹ and
+ * Builds the CSV text. A split payment has one row per part (same id, part "1/2"),
+ * so the amounts still add up. Starts with a UTF-8 byte-order mark so Excel shows ₹ and
  * Hindi correctly; CRLF line endings per RFC 4180.
  */
 export function buildCsv(rows: TransactionView[], categories: CategoryRef[]): string {
   const nameById = new Map(categories.map((c) => [c.id, c.name]));
   const lines = [CSV_COLUMNS.join(",")];
-  for (const t of rows) {
-    const parent = t.category?.parentId ? (nameById.get(t.category.parentId) ?? null) : null;
+  const slices = rows.flatMap((t): CsvSlice[] =>
+    t.parts.length === 0
+      ? [{ t, amountPaise: t.amountPaise, category: t.category, note: t.note, part: null }]
+      : t.parts.map((p) => ({
+          t,
+          amountPaise: p.amountPaise,
+          category: p.category,
+          note: [t.note, p.label].filter(Boolean).join(" · ") || null,
+          part: `${p.position}/${t.parts.length}`,
+        })),
+  );
+  for (const { t, amountPaise, category, note, part } of slices) {
+    const parent = category?.parentId ? (nameById.get(category.parentId) ?? null) : null;
     lines.push(
       [
         istDateTime(t.occurredAt),
-        paiseToDecimalString(t.amountPaise),
+        paiseToDecimalString(amountPaise),
         t.direction,
-        t.category?.name ?? null,
+        category?.name ?? null,
         parent,
         t.paymentMethod,
         t.account.label,
         t.payeeName,
-        t.note,
+        note,
         t.status,
         t.source,
         t.refNo,
         t.id,
+        part,
       ]
         .map(csvCell)
         .join(","),

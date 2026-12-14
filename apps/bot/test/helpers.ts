@@ -50,6 +50,7 @@ export function tx(over: Partial<Transaction> = {}): Transaction {
     paymentMethod: "upi",
     account: { slug: "sbi_savings", label: "SBI savings" },
     category: CATEGORIES[2] as Category,
+    parts: [],
     payeeName: null,
     note: "chai",
     source: "manual",

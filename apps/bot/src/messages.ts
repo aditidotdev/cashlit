@@ -2,12 +2,14 @@ import { formatIST } from "@cashlit/shared";
 import type {
   ApiStatus,
   DueNotification,
+  Part,
   Reconciliation,
   ReviewAnswer,
   ReviewCard,
   SourceStatus,
   Summary,
   Transaction,
+  Unparseable,
 } from "./api-client";
 import type { EditField } from "./callback-data";
 
@@ -73,6 +75,10 @@ export function dayLabel(iso: string, now: Date = new Date()): string {
 export const whenLabel = (iso: string, now: Date = new Date()): string =>
   `${dayLabel(iso, now)}, ${clock.format(new Date(iso)).toLowerCase()}`;
 
+/** "🍽️ Food: ₹300 (food)" */
+export const partText = ({ category, amount, label }: Part): string =>
+  `${category ? `${category.emoji} ${category.name}` : "❔ No category"}: ${amount}${label ? ` (${label})` : ""}`;
+
 /** The body of a transaction message, without the status line. */
 function details(t: Transaction, now: Date): string[] {
   const isTransfer = t.category?.kind === "transfer";
@@ -82,10 +88,11 @@ function details(t: Transaction, now: Date): string[] {
       ? `${t.amount} ${t.payeeName ? `paid to ${t.payeeName}` : "spent"}`
       : `${t.amount} received${t.payeeName ? ` from ${t.payeeName}` : ""}`;
   const category = t.category ? `${t.category.emoji} ${t.category.name}` : "❔ No category yet";
+  const filed = t.parts.length > 0 ? t.parts.map(partText) : [category];
   // A statement gives the day, not the time.
   const fromStatement = t.source === "statement";
   const when = (fromStatement ? dayLabel : whenLabel)(t.occurredAt, now);
-  const lines = [money, category, `${methodLabel(t.paymentMethod)} · ${when}`];
+  const lines = [money, ...filed, `${methodLabel(t.paymentMethod)} · ${when}`];
   if (fromStatement) lines.push("🏦 From your statement (payee and note aren't shown in chat)");
   if (t.note) lines.push(`📝 ${t.note}`);
   return lines;
@@ -124,6 +131,8 @@ export const HELP_REPLY = [
   "1.5k rent netbanking → ₹1,500",
   "90 lunch yesterday → dated yesterday",
   "got 5000 from papa → money in, from papa",
+  "500 blinkit 300 food 200 makeup → one payment, two categories",
+  "500 blinkit 300 food rest makeup → the same, rest takes what's left",
   "+200 refund → money in",
   "",
   "Totals by category:",
@@ -132,7 +141,7 @@ export const HELP_REPLY = [
   "",
   "Under each entry:",
   "↩️ Undo removes it from totals (Restore brings it back)",
-  "✏️ Edit changes category, amount, method, note, date or in/out",
+  "✏️ Edit changes category, amount, method, note, date or in/out, or splits it over categories",
   "🏷️ Pick category appears when I couldn't guess one",
   "",
   "/review asks about anything your bank statement left open.",
@@ -153,10 +162,20 @@ export const UNKNOWN_COMMAND_REPLY = "I don't know that command. /help shows wha
 const EXAMPLES = "Try:\n250 chai\n120 auto cash\ngot 5000 from papa";
 
 /** Reply for quick-log text the API couldn't read (reason from the API). */
-export function unparseableReply(reason: string): string {
+export function unparseableReply({ reason, sums }: Pick<Unparseable, "reason" | "sums">): string {
   switch (reason) {
+    case "parts_mismatch":
+      return sums
+        ? `The parts add up to ${sums.parts}, but the total is ${sums.total}. Fix a number, or write rest for one part, e.g. "rest makeup".`
+        : "The parts don't add up to the total.";
+    case "nothing_left":
+      return `There's nothing left for "rest": the other parts already add up to ${sums?.parts ?? "the total"}${sums ? ` of ${sums.total}` : ""}.`;
+    case "too_many_parts":
+      return "That's too many parts for one payment.";
+    case "too_few_parts":
+      return 'Send at least two parts, e.g. "300 food 200 makeup" or "300 food rest makeup".';
     case "multiple_amounts":
-      return 'I found more than one number, so I\'m not sure which is the amount. Use one number, e.g. "250 chai for two".';
+      return 'I found more than one number, so I\'m not sure which is the amount. Use one number, e.g. "250 chai for two".\nFor one payment over several categories, send the total first, then each part with its name: "500 blinkit 300 food 200 makeup".';
     case "amount_out_of_range":
       return "The amount must be between ₹0.01 and ₹10,00,000.";
     case "too_long":
@@ -167,8 +186,17 @@ export function unparseableReply(reason: string): string {
 }
 
 /** Prompt sent when an Edit button needs a typed value. */
-export function editPrompt(field: Extract<EditField, "amount" | "note" | "date">): string {
+export function editPrompt(
+  field: Extract<EditField, "amount" | "note" | "date" | "split">,
+  t: Transaction,
+): string {
   switch (field) {
+    case "split":
+      return [
+        `This payment is ${t.amount}. Send its parts, e.g. "300 food 200 makeup" or "300 food rest makeup".`,
+        ...(t.parts.length > 0 ? ["Send - to remove the split."] : []),
+        "/cancel to stop.",
+      ].join("\n");
     case "amount":
       return "Send the new amount, e.g. 300 or 1,250.50.\n/cancel to stop.";
     case "note":
@@ -207,6 +235,7 @@ export const TOAST = {
   undoneFirst: "That entry is undone. Restore it first.",
   reconciled:
     "Your bank statement confirms this entry, so its amount, direction and account can't change.",
+  split: "This entry is split. Change it with ✏️ Edit → ✂️ Split (send - to remove the split) first.",
   alreadyAnswered: "Already answered",
   expired: "That button is no longer valid",
   apiDown: "Can't reach Cashlit right now ⚠️",

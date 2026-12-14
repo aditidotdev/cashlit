@@ -71,6 +71,31 @@ describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
   const summary = async (period: string) =>
     (await app.inject({ method: "GET", url: `/v1/summary?period=${period}`, headers })).json();
 
+  it("logs one payment over two categories, then splits it differently", async () => {
+    const saved = (await quickLog("500 blinkit 300 food rest makeup", "tg:1:9")).json();
+    expect(saved).toMatchObject({
+      needsCategory: false,
+      transaction: {
+        amount: "₹500",
+        category: null,
+        parts: [
+          { amount: "₹300", category: { slug: "food" }, label: "food" },
+          { amount: "₹200", category: { slug: "personal_care" }, label: "makeup" },
+        ],
+      },
+    });
+    const resplit = await app.inject({
+      method: "PATCH",
+      url: `/v1/transactions/${saved.transaction.id}`,
+      headers,
+      payload: { splitText: "450 food 50 makeup" },
+    });
+    expect(resplit.statusCode).toBe(200);
+    const { debit } = await summary("today");
+    expect(debit).toMatchObject({ total: "₹500", count: 1 });
+    expect(debit.byCategory.map((l: { total: string }) => l.total)).toEqual(["₹450", "₹50"]);
+  });
+
   it("logs, edits, undoes and totals a day of entries", async () => {
     const chai = await quickLog("250 chai", "tg:1:1");
     expect(chai.statusCode).toBe(201);

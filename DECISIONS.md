@@ -315,3 +315,16 @@ The check never waits for a running import, and if it fails the saved change sta
 
 **Why:** The first real import showed the gap. An entry logged a few days late had the wrong date during the import, so its bank line got an entry of its own. Correcting the date afterwards left the payment counted twice, with nothing to notice it.
 **Trade-off:** One more query after each change. A note typed on the copy stays on the deleted copy, because it can't be told apart from the bank's own text, which must not reach the chat.
+
+## D-037 · One payment over several categories: parts of an entry, not several entries (Stage 2)
+
+**Decision:** A payment can be split into 2 to 10 parts, each with its own amount, category and label ("500 blinkit 300 food 200 makeup", or `rest` for what is left). It stays **one** entry with the full amount; the parts are rows in `transaction_parts`. Totals by category use the parts, matching with the bank uses the entry.
+
+- **Reading it:** the first number is the total, and the words around each further number name its part. Parts that don't add up are refused with both sums, so the mistake can be found. Two bare numbers ("2 samosa 40") are still refused (D-021), and so is `rest` without a name after it, because "500 blinkit 300 food rest" could be read in two ways.
+- **After the import:** an order that was never logged arrives as one entry from the statement. The Split button under Edit and in `/review` splits it, against the bank's amount.
+- **In the database:** a deferred trigger refuses any commit where the parts don't add up to the entry, there is only one, the entry also has a category, or it is money in. Replaced parts are soft-deleted, and the audit log keeps the parts before and after.
+- **Fixed while split:** amount, direction and the single category (`409 split`). Removing the split frees them.
+- **Export:** one CSV row per part with the same id, so the amounts still add up.
+
+**Why:** The bank shows one line per payment, and "one entry stands for one bank line" is the constraint that prevents double counting (D-030). With several entries per line, matching would have to guess which entries belong together, and a wrong guess hides or doubles a payment. With parts, reconciliation didn't need a new rule.
+**Trade-off:** Two separately logged messages for one order are not joined: log it in one message, or undo one and split the other. Everything that totals by category has to look at the parts. A reply with the two sums is an exception to "errors never echo input" (D-022); the log still gets only the reason.

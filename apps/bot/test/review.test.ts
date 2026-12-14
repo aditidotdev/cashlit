@@ -90,7 +90,12 @@ describe("/review cards", () => {
     await bot.handleUpdate(message(OWNER, "/review"));
     expect(text(sent[0])).toContain("UPI · 11 Dec\n");
     expect(api.listCategories).toHaveBeenCalledWith("debit");
-    expect(buttonData(sent[0]?.payload ?? {})).toEqual([`rp:${TX}:1`, `rc:${TX}:8`, `rk:${TX}`]);
+    expect(buttonData(sent[0]?.payload ?? {})).toEqual([
+      `rp:${TX}:1`,
+      `rc:${TX}:8`,
+      `rk:${TX}`,
+      `ef:${TX}:split`,
+    ]);
   });
 
   it("says so when there is nothing, or when the API is down", async () => {

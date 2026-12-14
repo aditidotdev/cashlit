@@ -43,6 +43,20 @@
       "when": 1797187571710,
       "tag": "0005_statement_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797248274735,
+      "tag": "0006_transaction_parts",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797248276319,
+      "tag": "0007_transaction_parts_guards",
+      "breakpoints": true
     }
   ]
 }

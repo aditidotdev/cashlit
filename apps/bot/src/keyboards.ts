@@ -1,7 +1,13 @@
 import { InlineKeyboard } from "grammy";
-import type { Category, ReviewAnswer, ReviewCard, Transaction } from "./api-client";
-import { encode } from "./callback-data";
-import { METHODS, methodLabel } from "./messages";
+import {
+  type Category,
+  needsCategory,
+  type ReviewAnswer,
+  type ReviewCard,
+  type Transaction,
+} from "./api-client";
+import { type EditField, encode } from "./callback-data";
+import { METHODS, methodLabel, partText } from "./messages";
 
 /** Under a confirmation: [Undo] [Edit] (+ [Pick category]), or [Restore] once undone. */
 export function mainKeyboard(t: Transaction): InlineKeyboard {
@@ -11,16 +17,15 @@ export function mainKeyboard(t: Transaction): InlineKeyboard {
   const kb = new InlineKeyboard()
     .text("↩️ Undo", encode({ type: "undo", txId: t.id }))
     .text("✏️ Edit", encode({ type: "edit", txId: t.id }));
-  if (t.category === null) {
+  if (needsCategory(t)) {
     kb.row().text("🏷️ Pick category", encode({ type: "pickCategory", txId: t.id }));
   }
   return kb;
 }
 
-export function editKeyboard(txId: string): InlineKeyboard {
-  const field = (f: "amount" | "note" | "date" | "dir" | "method") =>
-    encode({ type: "editField", txId, field: f });
-  return new InlineKeyboard()
+export function editKeyboard({ id: txId, direction }: Transaction): InlineKeyboard {
+  const field = (f: EditField) => encode({ type: "editField", txId, field: f });
+  const kb = new InlineKeyboard()
     .text("🏷️ Category", encode({ type: "pickCategory", txId }))
     .text("💰 Amount", field("amount"))
     .row()
@@ -29,8 +34,9 @@ export function editKeyboard(txId: string): InlineKeyboard {
     .row()
     .text("📅 Date", field("date"))
     .text("🔁 In/Out", field("dir"))
-    .row()
-    .text("✅ Done", encode({ type: "done", txId }));
+    .row();
+  if (direction === "debit") kb.text("✂️ Split", field("split"));
+  return kb.text("✅ Done", encode({ type: "done", txId }));
 }
 
 /** Two buttons per row keeps longer names readable on a phone. */
@@ -45,6 +51,47 @@ function grid(kb: InlineKeyboard, buttons: [label: string, data: string][]): Inl
 
 /** Where a category picker is used: under an entry, or on a /review card (which then moves on). */
 type PickerPlace = "entry" | "review";
+
+/** Which part of a split entry to file. */
+export function partsKeyboard(t: Transaction): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  for (const p of t.parts) {
+    kb.text(partText(p), encode({ type: "pickPart", txId: t.id, position: p.position })).row();
+  }
+  return kb.text("⬅️ Back", encode({ type: "edit", txId: t.id }));
+}
+
+/** Both category levels for one part. Without `parent`, the first. */
+export function partCategoryKeyboard(
+  txId: string,
+  position: number,
+  categories: Category[],
+  parent?: Category,
+): InlineKeyboard {
+  const set = (c: Category) =>
+    encode({ type: "setPartCategory", txId, position, categoryId: c.id });
+  // Only spending can be part of a purchase.
+  const usable = categories.filter((c) => c.kind === "expense");
+  if (parent) {
+    const buttons = usable
+      .filter((c) => c.parentId === parent.id)
+      .map((c): [string, string] => [`${c.emoji} ${c.name}`, set(c)]);
+    buttons.push([`${parent.emoji} Just ${parent.name}`, set(parent)]);
+    return grid(new InlineKeyboard(), buttons).text(
+      "⬅️ Back",
+      encode({ type: "pickPart", txId, position }),
+    );
+  }
+  const buttons = usable
+    .filter((c) => c.parentId === null)
+    .map((c): [string, string] => [
+      `${c.emoji} ${c.name}`,
+      usable.some((child) => child.parentId === c.id)
+        ? encode({ type: "pickPartChild", txId, position, parentId: c.id })
+        : set(c),
+    ]);
+  return grid(new InlineKeyboard(), buttons).text("⬅️ Back", encode({ type: "pickCategory", txId }));
+}
 
 /** Top-level categories of the right kind. Parents with children open a second level. */
 export function categoryKeyboard(
@@ -94,7 +141,16 @@ export function childCategoryKeyboard(
 /** The answers that fit a /review card. */
 export function reviewKeyboard(card: ReviewCard, categories: Category[]): InlineKeyboard {
   if (card.type === "needs_category") {
-    return categoryKeyboard(card.transaction.id, categories, "review");
+    const t = card.transaction;
+    if (t.parts.length > 0) {
+      return mainKeyboard(t)
+        .row()
+        .text("⏭️ Skip", encode({ type: "reviewSkip", txId: t.id }));
+    }
+    const kb = categoryKeyboard(t.id, categories, "review");
+    return t.direction === "debit"
+      ? kb.text("✂️ Split", encode({ type: "editField", txId: t.id, field: "split" }))
+      : kb;
   }
   const answer = (a: ReviewAnswer) =>
     encode({ type: "reviewAnswer", reviewId: card.id, answer: a });

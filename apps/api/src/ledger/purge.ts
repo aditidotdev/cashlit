@@ -9,6 +9,7 @@ import type { Db } from "../db/client";
 
 export const PURGED_TABLES = [
   "transactions",
+  "transaction_parts",
   "payees",
   "statement_imports",
   "statement_lines",

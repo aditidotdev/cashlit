@@ -3,7 +3,7 @@
 #
 # All words are lower-case single words; the parser lower-cases input before matching.
 # A word may appear in only one of: payment_methods, date_words, category_keywords,
-# payee_markers, filler_words, currency_words
+# payee_markers, filler_words, currency_words, split_words
 # (credit_words may overlap with category_keywords, e.g. "salary").
 
 # Any of these words makes the entry a credit (money in). A leading "+" does too.
@@ -19,6 +19,11 @@ currency_words: [rs, inr, rupees, rupee, "₹"]
 payee_markers:
   credit: [from] # "got 5000 from papa"
   debit: [to] # "500 to rohit"
+
+# One payment over several categories: "500 blinkit 300 food rest makeup".
+split_words:
+  rest: [rest, remaining, baaki] # this part takes what is left of the total
+  joiners: [and, aur, "&", "+"] # ignored between parts
 
 # Payment-method words → payment method (must be one of ledger.yaml payment_methods).
 payment_methods:
@@ -37,6 +42,7 @@ date_words:
 
 # Category slug → words that pick it. First matching word in the text wins.
 category_keywords:
+  food: [food]
   chai_snacks: [chai, tea, coffee, snacks, snack, samosa, biscuits, juice]
   eating_out: [lunch, dinner, breakfast, swiggy, zomato, restaurant, pizza, burger, dosa, thali]
   groceries:
@@ -67,7 +73,7 @@ category_keywords:
   medicines: [medicine, medicines, pharmacy, chemist, tablets]
   doctor: [doctor, clinic, hospital, test, checkup]
   fitness: [gym, yoga]
-  personal_care: [haircut, salon, parlour]
+  personal_care: [haircut, salon, parlour, makeup, cosmetics, skincare, lipstick]
   movies_events: [movie, movies, cinema, concert, tickets]
   outings: [outing, party]
   travel: [flight, hotel, trip]

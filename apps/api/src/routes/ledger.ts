@@ -3,8 +3,21 @@ import { z } from "zod";
 import { type AppConfig, kindFits } from "../config";
 import { formatPaise, parseAmountToPaise } from "../ledger/money";
 import { PERIODS, parseDateText, periodBounds, withLocalDate } from "../ledger/periods";
-import type { QuickLogParser } from "../ledger/quicklog";
-import type { LedgerRepo, Summary, SummarySide, TransactionView } from "../ledger/repo";
+import {
+  createPartsParser,
+  type ParsedPart,
+  type QuickLogError,
+  type QuickLogParser,
+} from "../ledger/quicklog";
+import {
+  type LedgerRepo,
+  type NewPart,
+  needsCategory,
+  type Summary,
+  type SummarySide,
+  type TransactionPatch,
+  type TransactionView,
+} from "../ledger/repo";
 import { type App, actorOf, idParams, parse, safeErrorInfo, ValidationError } from "./http";
 
 export interface LedgerRouteDeps {
@@ -31,6 +44,7 @@ export function transactionDto(t: TransactionView) {
     paymentMethod: t.paymentMethod,
     account: { slug: t.account.slug, label: t.account.label },
     category: t.category,
+    parts: t.parts.map((p) => ({ ...p, amount: formatPaise(p.amountPaise) })),
     payeeName: t.payeeName,
     payeeFromBank: t.payeeFromBank,
     note: t.note,
@@ -41,6 +55,18 @@ export function transactionDto(t: TransactionView) {
     updatedAt: t.updatedAt.toISOString(),
   };
 }
+
+/**
+ * Text the parser couldn't read. The two sums are the one exception to "errors
+ * never echo input" (D-022, D-037): without them the owner can't find the mistake.
+ */
+const unparseableDto = ({ reason, sums }: QuickLogError) => ({
+  error: "unparseable" as const,
+  reason,
+  ...(sums && {
+    sums: { parts: formatPaise(sums.partsPaise), total: formatPaise(sums.totalPaise) },
+  }),
+});
 
 function sideDto(side: SummarySide) {
   return {
@@ -93,6 +119,17 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
     }
   }
 
+  const parseParts = createPartsParser(config);
+
+  async function fileParts(parts: readonly ParsedPart[]): Promise<NewPart[]> {
+    const ids = new Map((await repo.listCategories()).map((c) => [c.slug, c.id]));
+    return parts.map(({ amountPaise, categorySlug, label }) => ({
+      amountPaise,
+      categoryId: categorySlug === null ? null : (ids.get(categorySlug) ?? null),
+      label,
+    }));
+  }
+
   // --- input schemas, limits from config/ledger.yaml ---
   const amountPaise = z.number().int().min(limits.min_amount_paise).max(limits.max_amount_paise);
   const direction = z.enum(["debit", "credit"]);
@@ -132,6 +169,12 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
       // Typed in chat and parsed here, so every interface reads amounts and dates the same way.
       amountText: z.string().max(24).optional(),
       dateText: z.string().max(20).optional(),
+      /** "300 food 200 makeup" splits the entry; null puts it back into one piece. */
+      splitText: z.string().max(4096).nullable().optional(),
+      /** Files one part of a split entry. */
+      partCategory: z
+        .strictObject({ position: z.number().int().min(1).max(limits.max_parts), categoryId })
+        .optional(),
     })
     .refine((p) => Object.keys(p).length > 0)
     .refine((p) => !(p.amountText !== undefined && p.amountPaise !== undefined), {
@@ -160,7 +203,7 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
     const body = parse(quickLogBody, req.body);
     const actor = actorOf(req);
     const parsed = deps.parseQuickLog(body.text, now());
-    if (!parsed.ok) return reply.code(422).send({ error: "unparseable", reason: parsed.reason });
+    if (!parsed.ok) return reply.code(422).send(unparseableDto(parsed));
 
     const categories = await repo.listCategories();
     const categoryId = parsed.categorySlug
@@ -173,6 +216,7 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
         occurredAt: parsed.occurredAt,
         paymentMethod: parsed.paymentMethod,
         categoryId,
+        parts: await fileParts(parsed.parts),
         payeeName: parsed.payeeName,
         note: parsed.note,
         source: "manual",
@@ -183,7 +227,7 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
     const transaction = created ? await followUp(req, saved) : saved;
     return reply.code(created ? 201 : 200).send({
       created,
-      needsCategory: transaction.category === null,
+      needsCategory: needsCategory(transaction),
       transaction: transactionDto(transaction),
     });
   });
@@ -222,7 +266,8 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
 
   app.patch("/v1/transactions/:id", async (req, reply) => {
     const { id } = parse(idParams, req.params, "id");
-    const { amountText, dateText, ...patch } = parse(patchBody, req.body);
+    const { amountText, dateText, splitText, ...fields } = parse(patchBody, req.body);
+    const patch: TransactionPatch = fields;
     const actor = actorOf(req);
     if (amountText !== undefined) {
       const paise = parseAmountToPaise(amountText);
@@ -236,6 +281,14 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
       const current = await repo.get(id);
       if (!current) return reply.code(404).send({ error: "not_found" });
       patch.occurredAt = withLocalDate(current.occurredAt, date, tz); // keep the time of day
+    }
+    if (splitText === null) patch.parts = null;
+    else if (splitText !== undefined) {
+      const current = await repo.get(id);
+      if (!current) return reply.code(404).send({ error: "not_found" });
+      const parsed = parseParts(splitText, current.amountPaise);
+      if (!parsed.ok) return reply.code(422).send(unparseableDto(parsed));
+      patch.parts = await fileParts(parsed.parts);
     }
     const saved = await repo.update(id, patch, actor);
     return { transaction: transactionDto(await followUp(req, saved)) };

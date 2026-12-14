@@ -22,6 +22,7 @@ export const ledgerSchema = z
       max_quicklog_chars: positiveInt.max(4096),
       max_note_chars: positiveInt.max(4096),
       max_payee_chars: positiveInt.max(200),
+      max_parts: z.number().int().min(2).max(99),
       max_list_page: positiveInt.max(1000),
       max_future_days: z.number().int().min(0).max(30),
     }),

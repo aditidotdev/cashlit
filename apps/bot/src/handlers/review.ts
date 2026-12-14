@@ -1,5 +1,5 @@
 import type { Context } from "grammy";
-import { ApiError, type NextReview } from "../api-client";
+import { ApiError, type NextReview, needsCategory } from "../api-client";
 import type { ReviewAction } from "../callback-data";
 import {
   categoryKeyboard,
@@ -91,12 +91,13 @@ export async function handleReviewAction(
 
       case "reviewCategory": {
         const t = await api.getTransaction(action.txId);
-        if (t.deleted || t.category) {
+        if (t.deleted || !needsCategory(t)) {
           await showTransaction(ctx, t, deps);
           return t.deleted ? TOAST.undoneFirst : TOAST.alreadyAnswered;
         }
         const result = await api.updateTransaction(t.id, { categoryId: action.categoryId });
         if (result.kind === "invalid") return invalidInputReply(result.field);
+        if (result.kind !== "updated") return TOAST.expired;
         await showTransaction(ctx, result.transaction, deps);
         await moveOn(ctx, deps, t.id);
         return TOAST.updated;
@@ -131,6 +132,7 @@ export async function handleReviewAction(
   } catch (err) {
     if (err instanceof ApiError && err.code === "not_found") return TOAST.gone;
     if (err instanceof ApiError && err.code === "deleted") return TOAST.undoneFirst;
+    if (err instanceof ApiError && err.code === "split") return TOAST.split;
     throw err;
   }
 }

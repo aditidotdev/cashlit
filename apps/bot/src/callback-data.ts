@@ -6,7 +6,7 @@
 
 import { REVIEW_ANSWERS, type ReviewAnswer } from "./api-client";
 
-export const EDIT_FIELDS = ["amount", "note", "date", "dir", "method"] as const;
+export const EDIT_FIELDS = ["amount", "note", "date", "dir", "method", "split"] as const;
 export type EditField = (typeof EDIT_FIELDS)[number];
 
 /** Buttons that act on one entry. */
@@ -19,7 +19,11 @@ export type TxAction =
   | { type: "pickCategory"; txId: string }
   | { type: "pickChild"; txId: string; parentId: number }
   | { type: "setCategory"; txId: string; categoryId: number }
-  | { type: "setMethod"; txId: string; method: string };
+  | { type: "setMethod"; txId: string; method: string }
+  /** The same three steps for one part of a split entry. */
+  | { type: "pickPart"; txId: string; position: number }
+  | { type: "pickPartChild"; txId: string; position: number; parentId: number }
+  | { type: "setPartCategory"; txId: string; position: number; categoryId: number };
 
 /** Buttons of the /export and /delete_all flows. */
 export type BulkAction =
@@ -45,6 +49,7 @@ export const isBulk = (a: Action): a is BulkAction => !isReview(a) && !("txId" i
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const ID = "[1-9][0-9]{0,4}";
+const POSITION = "[1-9][0-9]?";
 const METHOD = "[a-z][a-z0-9_]{0,19}";
 const MAX_BYTES = 64;
 
@@ -77,6 +82,15 @@ export function encode(action: Action): string {
       break;
     case "setMethod":
       data = `m:${action.txId}:${action.method}`;
+      break;
+    case "pickPart":
+      data = `pt:${action.txId}:${action.position}`;
+      break;
+    case "pickPartChild":
+      data = `pp:${action.txId}:${action.position}:${action.parentId}`;
+      break;
+    case "setPartCategory":
+      data = `ps:${action.txId}:${action.position}:${action.categoryId}`;
       break;
     case "exportSend":
       data = "ex:send";
@@ -137,6 +151,28 @@ const patterns: [RegExp, (m: RegExpExecArray) => Action][] = [
   [
     new RegExp(`^m:(${UUID}):(${METHOD})$`),
     (m) => ({ type: "setMethod", txId: m[1] as string, method: m[2] as string }),
+  ],
+  [
+    new RegExp(`^pt:(${UUID}):(${POSITION})$`),
+    (m) => ({ type: "pickPart", txId: m[1] as string, position: Number(m[2]) }),
+  ],
+  [
+    new RegExp(`^pp:(${UUID}):(${POSITION}):(${ID})$`),
+    (m) => ({
+      type: "pickPartChild",
+      txId: m[1] as string,
+      position: Number(m[2]),
+      parentId: Number(m[3]),
+    }),
+  ],
+  [
+    new RegExp(`^ps:(${UUID}):(${POSITION}):(${ID})$`),
+    (m) => ({
+      type: "setPartCategory",
+      txId: m[1] as string,
+      position: Number(m[2]),
+      categoryId: Number(m[3]),
+    }),
   ],
   [/^ex:send$/, () => ({ type: "exportSend" })],
   [/^ex:change$/, () => ({ type: "exportChange" })],

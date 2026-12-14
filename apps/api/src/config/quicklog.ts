@@ -10,6 +10,10 @@ export const quicklogSchema = z
       credit: z.array(word),
       debit: z.array(word),
     }),
+    split_words: z.strictObject({
+      rest: z.array(word),
+      joiners: z.array(word),
+    }),
     payment_methods: z.record(slug, z.array(word).min(1)),
     default_payment_method: slug,
     date_words: z.record(word, z.number().int().min(0).max(31)),
@@ -25,6 +29,8 @@ export const quicklogSchema = z
     const keywordWords = Object.values(cfg.category_keywords).flat();
     const markerWords = [...cfg.payee_markers.credit, ...cfg.payee_markers.debit];
 
+    const splitWords = [...cfg.split_words.rest, ...cfg.split_words.joiners];
+
     const groups: [string, string[]][] = [
       ["payment_methods", methodWords],
       ["date_words", dateWords],
@@ -32,6 +38,7 @@ export const quicklogSchema = z
       ["payee_markers", markerWords],
       ["filler_words", cfg.filler_words],
       ["currency_words", cfg.currency_words],
+      ["split_words", splitWords],
     ];
     for (const [name, words] of groups) {
       const dup = firstDuplicate(words);
@@ -51,6 +58,7 @@ export const quicklogSchema = z
         methodWords.includes(w) ||
         dateWords.includes(w) ||
         markerWords.includes(w) ||
+        splitWords.includes(w) ||
         cfg.filler_words.includes(w) ||
         cfg.currency_words.includes(w),
     );

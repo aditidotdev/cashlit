@@ -95,6 +95,7 @@ describe("POST /v1/quick-log", () => {
         occurredAt: NOW,
         paymentMethod: "upi",
         categoryId: 16,
+        parts: [],
         payeeName: null,
         note: "chai",
         source: "manual",
@@ -107,6 +108,38 @@ describe("POST /v1/quick-log", () => {
       needsCategory: false,
       transaction: { id: TX_ID, amount: "₹250", category: { slug: "chai_snacks" }, deleted: false },
     });
+  });
+
+  it("saves a payment over several categories as one entry with parts", async () => {
+    const { app, repo } = setup();
+    await call(app, "POST", "/v1/quick-log", { text: "500 blinkit 300 food 200 eyeliner" });
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amountPaise: 50_000,
+        categoryId: null,
+        note: "blinkit",
+        parts: [
+          { amountPaise: 30_000, categoryId: 1, label: "food" },
+          { amountPaise: 20_000, categoryId: null, label: "eyeliner" },
+        ],
+      }),
+      "api",
+    );
+  });
+
+  it("says what the parts add up to, but logs only the reason", async () => {
+    const { app, repo, logs } = setup();
+    const res = await call(app, "POST", "/v1/quick-log", {
+      text: "500 blinkit 300 food 180 makeup",
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toEqual({
+      error: "unparseable",
+      reason: "parts_mismatch",
+      sums: { parts: "₹480", total: "₹500" },
+    });
+    expect(repo.create).not.toHaveBeenCalled();
+    expect(logs.join("")).not.toMatch(/480|makeup/);
   });
 
   it("returns 200 with the same entry when the clientRef was already used", async () => {
@@ -445,5 +478,48 @@ describe("error handling never leaks input or internals", () => {
     const { app, logs } = setup();
     await call(app, "POST", "/v1/quick-log", { text: "250 SECRETNOTE chai" });
     expect(logs.join("")).not.toContain("SECRETNOTE");
+  });
+});
+
+describe("PATCH splitText and partCategory", () => {
+  const patch = (body: unknown, repo = fakeRepo()) => {
+    const { app } = setup(repo);
+    return { repo, res: call(app, "PATCH", `/v1/transactions/${TX_ID}`, body) };
+  };
+
+  it("reads the parts against the entry's own amount", async () => {
+    const { repo, res } = patch({ splitText: "200 food rest eyeliner" }); // the sample is ₹250
+    expect((await res).statusCode).toBe(200);
+    expect(repo.update).toHaveBeenCalledWith(
+      TX_ID,
+      {
+        parts: [
+          { amountPaise: 20_000, categoryId: 1, label: "food" },
+          { amountPaise: 5_000, categoryId: null, label: "eyeliner" },
+        ],
+      },
+      "api",
+    );
+  });
+
+  it("null removes the split; a part gets its category", async () => {
+    const removed = patch({ splitText: null });
+    await removed.res;
+    expect(removed.repo.update).toHaveBeenCalledWith(TX_ID, { parts: null }, "api");
+    const partCategory = { position: 2, categoryId: 1 };
+    const filed = patch({ partCategory });
+    await filed.res;
+    expect(filed.repo.update).toHaveBeenCalledWith(TX_ID, { partCategory }, "api");
+  });
+
+  it("refuses parts that don't add up, and reports 409 for a split entry", async () => {
+    const wrong = patch({ splitText: "200 food 10 milk" });
+    expect((await wrong.res).json()).toMatchObject({ reason: "parts_mismatch" });
+    expect(wrong.repo.update).not.toHaveBeenCalled();
+
+    const repo = fakeRepo();
+    repo.update.mockRejectedValueOnce(new LedgerError("split"));
+    const res = await patch({ amountPaise: 100 }, repo).res;
+    expect([res.statusCode, res.json()]).toEqual([409, { error: "split" }]);
   });
 });

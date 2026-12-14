@@ -22,6 +22,15 @@ const categorySchema = z.object({
 });
 export type Category = z.infer<typeof categorySchema>;
 
+const partSchema = z.object({
+  position: z.number().int(),
+  amount: z.string(),
+  category: categorySchema.nullable(),
+  /** Always typed by the owner in this chat, never the bank's text. */
+  label: z.string().nullable(),
+});
+export type Part = z.infer<typeof partSchema>;
+
 const apiTransactionSchema = z.object({
   id: z.string(),
   amountPaise: z.number().int(),
@@ -31,6 +40,8 @@ const apiTransactionSchema = z.object({
   paymentMethod: z.string(),
   account: z.object({ slug: z.string(), label: z.string() }),
   category: categorySchema.nullable(),
+  /** Empty unless the payment is split over categories; then category is null. */
+  parts: z.array(partSchema),
   payeeName: z.string().nullable(),
   payeeFromBank: z.boolean(),
   note: z.string().nullable(),
@@ -51,12 +62,25 @@ const transactionSchema = apiTransactionSchema.transform(({ payeeFromBank, ...t 
 }));
 export type Transaction = z.infer<typeof transactionSchema>;
 
+/** Something in this entry still has no category. */
+export const needsCategory = (t: Transaction): boolean =>
+  t.parts.length > 0 ? t.parts.some((p) => p.category === null) : t.category === null;
+
 const savedSchema = z.object({
   created: z.boolean(),
   needsCategory: z.boolean(),
   transaction: transactionSchema,
 });
-const unparseableSchema = z.object({ error: z.literal("unparseable"), reason: z.string() });
+const unparseableSchema = z.object({
+  error: z.literal("unparseable"),
+  reason: z.string(),
+  /** What the parts add up to, and what they should. */
+  sums: z.object({ parts: z.string(), total: z.string() }).optional(),
+});
+export type Unparseable = { kind: "unparseable" } & Omit<
+  z.infer<typeof unparseableSchema>,
+  "error"
+>;
 const errorBodySchema = z.object({ error: z.string(), field: z.string().optional() });
 const oneSchema = z.object({ transaction: transactionSchema });
 const changedSchema = z.object({ changed: z.boolean(), transaction: transactionSchema });
@@ -155,7 +179,7 @@ export type SummaryPeriod = Summary["period"];
 
 export type QuickLogResult =
   | { kind: "saved"; created: boolean; needsCategory: boolean; transaction: Transaction }
-  | { kind: "unparseable"; reason: string };
+  | Unparseable;
 
 export interface TransactionPatch {
   direction?: "debit" | "credit";
@@ -166,11 +190,16 @@ export interface TransactionPatch {
   amountText?: string;
   /** Parsed by the API, e.g. "10/12" or "yesterday". */
   dateText?: string;
+  /** Parsed by the API, e.g. "300 food 200 makeup"; null removes the split. */
+  splitText?: string | null;
+  /** Files one part of a split entry. */
+  partCategory?: { position: number; categoryId: number };
 }
 
 export type UpdateResult =
   | { kind: "updated"; transaction: Transaction }
-  | { kind: "invalid"; field: string };
+  | { kind: "invalid"; field: string }
+  | Unparseable;
 
 export interface ApiClient {
   getStatus(): Promise<ApiStatus>;
@@ -292,7 +321,7 @@ export function createApiClient(opts: {
       const { status, json } = await send("POST", "/v1/quick-log", { text, clientRef });
       if (status === 422) {
         const p = unparseableSchema.safeParse(json);
-        if (p.success) return { kind: "unparseable", reason: p.data.reason };
+        if (p.success) return { kind: "unparseable", reason: p.data.reason, sums: p.data.sums };
       }
       if (status === 200 || status === 201) {
         const p = savedSchema.safeParse(json);
@@ -313,6 +342,10 @@ export function createApiClient(opts: {
       if (status === 200) {
         const p = oneSchema.safeParse(json);
         if (p.success) return { kind: "updated", transaction: p.data.transaction };
+      }
+      if (status === 422) {
+        const p = unparseableSchema.safeParse(json);
+        if (p.success) return { kind: "unparseable", reason: p.data.reason, sums: p.data.sums };
       }
       const err = errorBodySchema.safeParse(json);
       if (status === 400 && err.success && err.data.error === "invalid") {

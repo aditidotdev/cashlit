@@ -60,10 +60,10 @@ describe("buildCsv", () => {
     const lines = csv.slice(1).split("\r\n");
     expect(lines[0]).toBe(CSV_COLUMNS.join(","));
     expect(lines[1]).toBe(
-      `2026-12-13 14:00,250.00,debit,Chai & snacks,Food,upi,SBI savings,Ramesh,"masala, chai",confirmed,manual,,${TX_ID}`,
+      `2026-12-13 14:00,250.00,debit,Chai & snacks,Food,upi,SBI savings,Ramesh,"masala, chai",confirmed,manual,,${TX_ID},`,
     );
     expect(lines[2]).toBe(
-      "2026-12-12 23:59,5000.05,credit,,,upi,SBI savings,,,confirmed,manual,,11111111-1111-4111-8111-111111111111",
+      "2026-12-12 23:59,5000.05,credit,,,upi,SBI savings,,,confirmed,manual,,11111111-1111-4111-8111-111111111111,",
     );
     expect(lines[3]).toBe("");
   });

@@ -63,6 +63,7 @@ describe("api client: ledger calls", () => {
     category: null,
     payeeName: null,
     payeeFromBank: false,
+    parts: [],
     note: "chai",
     source: "manual",
     status: "unconfirmed",

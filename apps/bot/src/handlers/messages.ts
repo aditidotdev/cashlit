@@ -57,7 +57,7 @@ async function handleQuickLog(ctx: Context, text: string, deps: HandlerDeps): Pr
   }
   if (result.kind === "unparseable") {
     log.info({ event: "quicklog_unparseable", reason: result.reason }, "quick log not understood");
-    await ctx.reply(unparseableReply(result.reason));
+    await ctx.reply(unparseableReply(result));
     return;
   }
   log.info(
@@ -81,15 +81,17 @@ async function handlePendingInput(
       ? { amountText: value }
       : pending.kind === "date"
         ? { dateText: value }
-        : { note: value === "-" ? null : value };
+        : pending.kind === "split"
+          ? { splitText: value === "-" ? null : value }
+          : { note: value === "-" ? null : value };
 
   let result: Awaited<ReturnType<HandlerDeps["api"]["updateTransaction"]>>;
   try {
     result = await deps.api.updateTransaction(pending.txId, patch);
   } catch (err) {
-    if (err instanceof ApiError && err.code === "reconciled") {
+    if (err instanceof ApiError && (err.code === "reconciled" || err.code === "split")) {
       deps.pending.clear();
-      await ctx.reply(TOAST.reconciled);
+      await ctx.reply(TOAST[err.code]);
       return;
     }
     if (err instanceof ApiError && (err.code === "not_found" || err.code === "deleted")) {
@@ -102,9 +104,11 @@ async function handlePendingInput(
     return;
   }
 
-  if (result.kind === "invalid") {
+  if (result.kind !== "updated") {
     // Keep waiting: the user can try again or /cancel.
-    await ctx.reply(`${invalidInputReply(result.field)}\n/cancel to stop.`);
+    const why =
+      result.kind === "unparseable" ? unparseableReply(result) : invalidInputReply(result.field);
+    await ctx.reply(`${why}\n/cancel to stop.`);
     return;
   }
 

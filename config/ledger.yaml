@@ -13,6 +13,7 @@ limits:
   max_quicklog_chars: 200 # whole quick-log message
   max_note_chars: 200
   max_payee_chars: 60
+  max_parts: 10 # categories one payment can be split over
   max_list_page: 100
   # occurred_at may be at most this many days in the future (clock skew, typos)
   max_future_days: 1

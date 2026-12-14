@@ -43,6 +43,10 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
         paymentMethod: "upi",
         payeeName: "Ramesh",
         note: "chai",
+        parts: [
+          { amountPaise: 20_000, categoryId: null, label: "chai" },
+          { amountPaise: 5_000, categoryId: null, label: "soap" },
+        ],
       },
       "api",
     );
@@ -56,6 +60,7 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
 
     expect(await ledgerCounts(conn.db)).toEqual({
       transactions: 1,
+      transaction_parts: 2,
       payees: 1,
       statement_imports: 1,
       statement_lines: 1,
@@ -67,6 +72,7 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
     await purgeLedger(conn.db);
     expect(await ledgerCounts(conn.db)).toEqual({
       transactions: 0,
+      transaction_parts: 0,
       payees: 0,
       statement_imports: 0,
       statement_lines: 0,

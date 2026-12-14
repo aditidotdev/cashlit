@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import type { PostgresJsQueryResultHKT } from "drizzle-orm/postgres-js";
 import { type AppConfig, accountForMethod, kindFits } from "../config";
@@ -13,6 +13,7 @@ import {
   payees,
   type sourceEnum,
   statementLines,
+  transactionParts,
   transactions,
 } from "../db/schema";
 import { sumToPaise } from "./money";
@@ -36,12 +37,22 @@ export interface BankPayee {
   upiId: string | null;
 }
 
+/** One category's share of a split payment (D-037). */
+export interface NewPart {
+  amountPaise: number;
+  categoryId: number | null;
+  /** What the owner called it ("makeup"). */
+  label: string | null;
+}
+
 export interface NewTransaction {
   amountPaise: number;
   direction: Direction;
   occurredAt: Date;
   paymentMethod: string;
   categoryId?: number | null;
+  /** Instead of categoryId: two or more parts that add up to the amount. */
+  parts?: readonly NewPart[];
   payeeName?: string | null;
   /** Instead of payeeName, for entries made from a statement. */
   bankPayee?: BankPayee | null;
@@ -62,6 +73,10 @@ export interface TransactionPatch {
   categoryId?: number | null;
   payeeName?: string | null;
   note?: string | null;
+  /** Replaces all parts and clears the category; null removes the split. */
+  parts?: readonly NewPart[] | null;
+  /** Files one part of a split. */
+  partCategory?: { position: number; categoryId: number };
   /** Set by reconciliation only; the HTTP routes don't accept these two. */
   bankPayee?: BankPayee;
   refNo?: string;
@@ -76,6 +91,14 @@ export interface CategoryRef {
   parentId: number | null;
 }
 
+export interface PartView {
+  /** 1..n in the order typed. */
+  position: number;
+  amountPaise: number;
+  category: CategoryRef | null;
+  label: string | null;
+}
+
 /** A transaction as callers see it: decrypted, joined, no ciphertext. */
 export interface TransactionView {
   id: string;
@@ -84,7 +107,10 @@ export interface TransactionView {
   occurredAt: Date;
   paymentMethod: string;
   account: { id: number; slug: string; label: string };
+  /** null when not categorised, and always null when split: see needsCategory. */
   category: CategoryRef | null;
+  /** Empty unless the payment is split over categories. */
+  parts: PartView[];
   payeeName: string | null;
   /** The name is the bank's, not typed by the owner: it must not be shown in a chat. */
   payeeFromBank: boolean;
@@ -101,6 +127,7 @@ export interface SummaryLine {
   /** Top-level category (children roll up into their parent); null = uncategorised. */
   category: Omit<CategoryRef, "parentId" | "kind"> | null;
   totalPaise: number;
+  /** Entries, or parts of split ones, in this category. */
   count: number;
 }
 
@@ -129,11 +156,18 @@ export interface ListOptions {
   cursor?: string;
 }
 
+/** Something in this entry still has no category. */
+export const needsCategory = (t: Pick<TransactionView, "category" | "parts">): boolean =>
+  t.parts.length > 0 ? t.parts.some((p) => p.category === null) : t.category === null;
+
 /** Domain errors. Messages and fields never contain user data. */
 export class LedgerError extends Error {
   constructor(
-    /** reconciled: the bank statement confirms this value, so it can't be edited. */
-    readonly code: "not_found" | "invalid" | "deleted" | "reconciled",
+    /**
+     * reconciled: the bank statement confirms this value, so it can't be edited.
+     * split: the parts depend on this value; change or remove the split first.
+     */
+    readonly code: "not_found" | "invalid" | "deleted" | "reconciled" | "split",
     readonly field?: string,
   ) {
     super(field ? `${code}: ${field}` : code);
@@ -169,9 +203,18 @@ export interface LedgerRepo {
 /** Works for both the database and a transaction inside it. */
 export type Executor = PgDatabase<PostgresJsQueryResultHKT, typeof schema>;
 type TxRow = typeof transactions.$inferSelect;
+type PartRow = typeof transactionParts.$inferSelect;
+/** A part as the view query returns it. */
+interface RawPart {
+  position: number;
+  amountPaise: number;
+  noteEnc: string | null;
+  category: CategoryRef | null;
+}
 
 export const PURPOSE = {
   note: "transactions.note",
+  partNote: "transaction_parts.note",
   payeeName: "payees.display_name",
   payeeIdentifiers: "payees.raw_identifiers",
 } as const;
@@ -182,6 +225,8 @@ const DAY_MS = 86_400_000;
 
 const statusFor = (categoryId: number | null | undefined): Status =>
   categoryId == null ? "unconfirmed" : "confirmed";
+const partsStatus = (parts: readonly { categoryId: number | null }[]): Status =>
+  parts.every((p) => p.categoryId !== null) ? "confirmed" : "unconfirmed";
 
 function encodeCursor(row: { occurredAt: Date; id: string }): string {
   return Buffer.from(`${row.occurredAt.toISOString()}|${row.id}`).toString("base64url");
@@ -233,6 +278,65 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
     if (!cat || cat.archivedAt) throw new LedgerError("invalid", "categoryId");
     if (!kindFits(cat.kind, direction)) throw new LedgerError("invalid", "categoryKind");
   }
+
+  /** Only money out is split, and only over spending: a transfer isn't part of a purchase. */
+  async function checkPartCategory(ex: Executor, id: number): Promise<void> {
+    await checkCategory(ex, id, "debit");
+    const [cat] = await ex
+      .select({ kind: categories.kind })
+      .from(categories)
+      .where(eq(categories.id, id));
+    if (cat?.kind !== "expense") throw new LedgerError("invalid", "categoryKind");
+  }
+
+  async function checkParts(
+    ex: Executor,
+    parts: readonly NewPart[],
+    entry: { amountPaise: number; direction: Direction },
+  ): Promise<void> {
+    const total = parts.reduce((sum, p) => sum + p.amountPaise, 0);
+    if (
+      entry.direction !== "debit" ||
+      parts.length < 2 ||
+      parts.length > limits.max_parts ||
+      parts.some((p) => !Number.isSafeInteger(p.amountPaise) || p.amountPaise <= 0) ||
+      total !== entry.amountPaise
+    ) {
+      throw new LedgerError("invalid", "parts");
+    }
+    for (const p of parts) if (p.categoryId !== null) await checkPartCategory(ex, p.categoryId);
+  }
+
+  async function insertParts(
+    ex: Executor,
+    transactionId: string,
+    parts: readonly NewPart[],
+  ): Promise<PartRow[]> {
+    return ex
+      .insert(transactionParts)
+      .values(
+        parts.map((p, i) => {
+          const label = cleanText(p.label, limits.max_note_chars, "label");
+          return {
+            transactionId,
+            position: i + 1,
+            amountPaise: p.amountPaise,
+            categoryId: p.categoryId,
+            noteEnc: label === null ? null : cipher.encrypt(label, PURPOSE.partNote),
+          };
+        }),
+      )
+      .returning();
+  }
+
+  const activeParts = (ex: Executor, transactionId: string): Promise<PartRow[]> =>
+    ex
+      .select()
+      .from(transactionParts)
+      .where(
+        and(eq(transactionParts.transactionId, transactionId), isNull(transactionParts.deletedAt)),
+      )
+      .orderBy(asc(transactionParts.position));
 
   async function accountIdFor(ex: Executor, method: string): Promise<number> {
     const slug = accountForMethod(config.ledger, method);
@@ -318,6 +422,19 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
           kind: categories.kind,
           parentId: categories.parentId,
         },
+        parts: sql<RawPart[]>`coalesce((
+          select json_agg(json_build_object(
+              'position', pt.position,
+              'amountPaise', pt.amount_paise,
+              'noteEnc', pt.note_enc,
+              'category', case when pc.id is not null then json_build_object(
+                'id', pc.id, 'slug', pc.slug, 'name', pc.name, 'emoji', pc.emoji,
+                'kind', pc.kind, 'parentId', pc.parent_id) end
+            ) order by pt.position)
+          from transaction_parts pt
+          left join categories pc on pc.id = pt.category_id
+          where pt.transaction_id = "transactions"."id" and pt.deleted_at is null
+        ), '[]'::json)`,
         payeeNameEnc: payees.displayNameEnc,
         payeeHash: payees.nameHash,
       })
@@ -340,6 +457,10 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
       paymentMethod: t.paymentMethod,
       account: row.account,
       category: row.category,
+      parts: row.parts.map(({ noteEnc, ...p }) => ({
+        ...p,
+        label: noteEnc ? cipher.decrypt(noteEnc, PURPOSE.partNote) : null,
+      })),
       payeeName,
       // Only typed payees are keyed by their name alone (see payeeIdFor and bankPayeeIdFor).
       payeeFromBank: payeeName !== null && row.payeeHash !== cipher.nameHash(payeeName),
@@ -387,9 +508,12 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
       const payeeName = cleanText(input.payeeName, limits.max_payee_chars, "payeeName");
       const clientRef = cleanText(input.clientRef, 100, "clientRef");
       const categoryId = input.categoryId ?? null;
+      const parts = input.parts ?? [];
+      if (parts.length > 0 && categoryId !== null) throw new LedgerError("invalid", "parts");
 
       return db.transaction(async (tx) => {
         if (categoryId !== null) await checkCategory(tx, categoryId, input.direction);
+        if (parts.length > 0) await checkParts(tx, parts, input);
         const [inserted] = await tx
           .insert(transactions)
           .values({
@@ -405,7 +529,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
             source: input.source ?? "manual",
             refNo: input.refNo ?? null,
             clientRef,
-            status: input.status ?? statusFor(categoryId),
+            status: input.status ?? (parts.length > 0 ? partsStatus(parts) : statusFor(categoryId)),
             noteEnc: note === null ? null : cipher.encrypt(note, PURPOSE.note),
           })
           .onConflictDoNothing({ target: transactions.clientRef })
@@ -419,12 +543,13 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
           if (!existing) throw new Error("conflicting clientRef row vanished");
           return { created: false, transaction: toView(existing) };
         }
+        const partRows = parts.length > 0 ? await insertParts(tx, inserted.id, parts) : [];
         await audit(tx, {
           entityType: "transaction",
           entityId: inserted.id,
           action: "create",
           actor,
-          after: inserted,
+          after: partRows.length > 0 ? { ...inserted, parts: partRows } : inserted,
         });
         return { created: true, transaction: await mustGetView(tx, inserted.id) };
       });
@@ -498,7 +623,24 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
           next.direction !== undefined ||
           (next.accountId !== undefined && next.accountId !== before.accountId);
         if (contradictsBank && (await isReconciled(tx, id))) throw new LedgerError("reconciled");
+
+        const partsBefore = await activeParts(tx, id);
+        const partsChange = patch.parts !== undefined || patch.partCategory !== undefined;
+        if (patch.parts) {
+          if (patch.categoryId != null) throw new LedgerError("invalid", "parts");
+          const amountPaise = next.amountPaise ?? before.amountPaise;
+          await checkParts(tx, patch.parts, { amountPaise, direction });
+        } else if (
+          patch.parts === undefined &&
+          partsBefore.length > 0 &&
+          (next.amountPaise !== undefined ||
+            next.direction !== undefined ||
+            patch.categoryId !== undefined)
+        ) {
+          throw new LedgerError("split");
+        }
         let categoryId = patch.categoryId !== undefined ? patch.categoryId : before.categoryId;
+        if (patch.parts) categoryId = null;
         if (patch.categoryId != null) {
           await checkCategory(tx, patch.categoryId, direction);
         } else if (patch.categoryId === undefined && categoryId !== null && next.direction) {
@@ -514,7 +656,36 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
           next.status = statusFor(categoryId);
         }
 
-        if (Object.keys(next).length === 0) return mustGetView(tx, id); // nothing changed, nothing audited
+        // Nothing changed, nothing audited.
+        if (Object.keys(next).length === 0 && !partsChange) return mustGetView(tx, id);
+
+        if (patch.parts !== undefined) {
+          await tx
+            .update(transactionParts)
+            .set({ deletedAt: sql`now()`, updatedAt: sql`now()` })
+            .where(and(eq(transactionParts.transactionId, id), isNull(transactionParts.deletedAt)));
+          if (patch.parts) await insertParts(tx, id, patch.parts);
+        }
+        if (patch.partCategory) {
+          const { position, categoryId: partCategoryId } = patch.partCategory;
+          await checkPartCategory(tx, partCategoryId);
+          const filed = await tx
+            .update(transactionParts)
+            .set({ categoryId: partCategoryId, updatedAt: sql`now()` })
+            .where(
+              and(
+                eq(transactionParts.transactionId, id),
+                eq(transactionParts.position, position),
+                isNull(transactionParts.deletedAt),
+              ),
+            )
+            .returning({ id: transactionParts.id });
+          if (filed.length === 0) throw new LedgerError("invalid", "part");
+        }
+        const partsAfter = partsChange ? await activeParts(tx, id) : partsBefore;
+        if (partsChange) {
+          next.status = partsAfter.length > 0 ? partsStatus(partsAfter) : statusFor(categoryId);
+        }
 
         const [after] = await tx
           .update(transactions)
@@ -526,8 +697,8 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
           entityId: id,
           action: "update",
           actor,
-          before,
-          after,
+          before: partsChange ? { ...before, parts: partsBefore } : before,
+          after: partsChange ? { ...after, parts: partsAfter } : after,
         });
         return mustGetView(tx, id);
       });
@@ -657,6 +828,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
         direction: Direction;
         total: string;
         count: string;
+        entries: string;
       }>(sql`
         select coalesce(${parent}.id, c.id) as id,
                coalesce(${parent}.slug, c.slug) as slug,
@@ -664,10 +836,12 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
                coalesce(${parent}.emoji, c.emoji) as emoji,
                coalesce(c.kind = 'transfer', false) as is_transfer,
                t.direction,
-               sum(t.amount_paise) as total,
-               count(*) as count
+               sum(coalesce(pt.amount_paise, t.amount_paise)) as total,
+               count(*) as count,
+               count(*) filter (where pt.position is null or pt.position = 1) as entries
         from ${transactions} t
-        left join ${categories} c on c.id = t.category_id
+        left join ${transactionParts} pt on pt.transaction_id = t.id and pt.deleted_at is null
+        left join ${categories} c on c.id = coalesce(pt.category_id, t.category_id)
         left join ${categories} ${parent} on ${parent}.id = c.parent_id
         where t.deleted_at is null
           and t.occurred_at >= ${bounds.start.toISOString()}::timestamptz
@@ -676,8 +850,8 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
       `);
 
       const side = (direction: Direction): SummarySide => {
-        const lines: SummaryLine[] = rows
-          .filter((r) => r.direction === direction && !r.is_transfer)
+        const own = rows.filter((r) => r.direction === direction && !r.is_transfer);
+        const lines: SummaryLine[] = own
           .map((r) => ({
             category:
               r.id === null
@@ -694,7 +868,8 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
           .sort((a, b) => b.totalPaise - a.totalPaise);
         return {
           totalPaise: lines.reduce((s, l) => s + l.totalPaise, 0),
-          count: lines.reduce((s, l) => s + l.count, 0),
+          // A split payment is on several lines but is one entry.
+          count: own.reduce((s, r) => s + Number(r.entries), 0),
           byCategory: lines,
         };
       };

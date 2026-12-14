@@ -149,6 +149,39 @@ export const transactions = pgTable(
   ],
 );
 
+/**
+ * One payment over several categories (D-037): its parts add up to its amount,
+ * and the entry itself then has no category. A deferred trigger enforces both.
+ * No rows = not split. Replaced parts are soft-deleted.
+ */
+export const transactionParts = pgTable(
+  "transaction_parts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    transactionId: uuid("transaction_id")
+      .notNull()
+      .references(() => transactions.id),
+    /** 1..n in the order typed. */
+    position: smallint("position").notNull(),
+    amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
+    /** null = not categorised yet. */
+    categoryId: smallint("category_id").references(() => categories.id),
+    /** What the owner called the part ("makeup"). */
+    noteEnc: text("note_enc"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [
+    check("transaction_parts_amount_positive", sql`${t.amountPaise} > 0`),
+    check("transaction_parts_position_positive", sql`${t.position} > 0`),
+    uniqueIndex("transaction_parts_active_position_idx")
+      .on(t.transactionId, t.position)
+      .where(sql`${t.deletedAt} is null`),
+    index("transaction_parts_category_idx").on(t.categoryId),
+  ],
+);
+
 export const AUDIT_ACTIONS = [
   "create",
   "update",

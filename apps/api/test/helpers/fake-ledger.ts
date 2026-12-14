@@ -30,6 +30,7 @@ export function sampleView(over: Partial<TransactionView> = {}): TransactionView
     paymentMethod: "upi",
     account: { id: 1, slug: "sbi_savings", label: "SBI savings" },
     category: CATEGORIES[2] as CategoryRef,
+    parts: [],
     payeeName: null,
     payeeFromBank: false,
     note: "chai",
