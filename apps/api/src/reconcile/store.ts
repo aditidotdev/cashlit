@@ -1,21 +1,28 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { type AppConfig, accountForMethod } from "../config";
 import type { FieldCipher } from "../crypto";
 import {
   accounts,
   auditLog,
   categories,
+  payees,
   type REVIEW_RESOLUTIONS,
   reviewItems,
   statementImports,
   statementLines,
   transactions,
 } from "../db/schema";
-import { type Actor, createLedgerRepo, type Executor } from "../ledger/repo";
+import {
+  type Actor,
+  createLedgerRepo,
+  type Executor,
+  PURPOSE as LEDGER_PURPOSE,
+} from "../ledger/repo";
 import type { StatementInput, StatementLineInput } from "./chain";
 import { type Coverage, coveredUpTo, isFullyCovered } from "./coverage";
 import { type Day, dayOf, noonOf, shiftDay, startOfDay } from "./days";
+import { matchLines } from "./match";
 
 /** What an entry needs from its bank line, besides date, amount, direction and reference. */
 type LineDetails = Pick<StatementLineInput, "method" | "payee" | "upiId" | "note" | "kind">;
@@ -135,6 +142,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
         amountPaise: transactions.amountPaise,
         occurredAt: transactions.occurredAt,
         refNo: transactions.refNo,
+        source: transactions.source,
       })
       .from(transactions)
       .where(
@@ -339,8 +347,139 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     return missing.length;
   }
 
+  /** The bank's details of a line that got its own entry, read back from that entry. */
+  async function detailsOfCopy(copyId: string) {
+    const copy = await repo.get(copyId);
+    if (!copy) throw new Error("linked entry vanished");
+    const [payee] = await tx
+      .select({ identifiers: payees.rawIdentifiersEnc })
+      .from(transactions)
+      .innerJoin(payees, eq(payees.id, transactions.payeeId))
+      .where(eq(transactions.id, copyId));
+    const upiIds: string[] = payee?.identifiers
+      ? JSON.parse(cipher.decrypt(payee.identifiers, LEDGER_PURPOSE.payeeIdentifiers))
+      : [];
+    const details: LineDetails = {
+      method: copy.paymentMethod,
+      payee: copy.payeeFromBank ? copy.payeeName : null,
+      upiId: upiIds[0] ?? null,
+      note: null,
+      kind: null,
+    };
+    return { copy, details };
+  }
+
+  /** Hand-logged entries without a bank line, except those the owner said are separate or fine. */
+  async function rematchable(account: number, covered: readonly Coverage[]) {
+    const [from] = covered.map((c) => c.periodStart).sort();
+    const to = coveredUpTo(covered);
+    if (from === undefined || to === null) return [];
+    const entries = (
+      await unlinkedEntries(
+        account,
+        shiftDay(from, -rules.auto_match_days),
+        shiftDay(to, rules.auto_match_days),
+      )
+    ).filter((e) => e.source === "manual");
+    if (entries.length === 0) return [];
+    const settled = await tx
+      .select({ id: reviewItems.transactionId })
+      .from(reviewItems)
+      .where(
+        and(
+          inArray(
+            reviewItems.transactionId,
+            entries.map((e) => e.id),
+          ),
+          inArray(reviewItems.resolution, ["separate", "keep"]),
+        ),
+      );
+    const decided = new Set(settled.map((r) => r.id));
+    return entries.filter((e) => !decided.has(e.id));
+  }
+
+  /**
+   * An entry logged or corrected after the import may be a payment the import
+   * already added. Links the bank line to the owner's entry and undoes the copy.
+   * Only pairs the import itself would have linked without asking. Returns how many.
+   */
+  async function rematch(account: number): Promise<number> {
+    const covered = await files(account);
+    const entries = await rematchable(account, covered);
+    if (entries.length === 0) return 0;
+    const lines = await tx
+      .select({ line: statementLines })
+      .from(statementLines)
+      .innerJoin(transactions, eq(transactions.id, statementLines.transactionId))
+      .where(
+        and(
+          eq(statementLines.accountId, account),
+          eq(statementLines.state, "added"),
+          inArray(
+            statementLines.amountPaise,
+            entries.map((e) => e.amountPaise),
+          ),
+          // Hidden by /delete_all: its undo brings the copy back.
+          isNull(transactions.deletedBatch),
+        ),
+      )
+      .orderBy(asc(statementLines.txnDate), asc(statementLines.id));
+
+    const pairs = matchLines(
+      lines.map(({ line }) => ({ ...line, day: line.txnDate })),
+      entries,
+      { autoDays: rules.auto_match_days, windowDays: rules.auto_match_days },
+    );
+    if (pairs.length === 0) return 0;
+    const usable = new Set<number | undefined>((await repo.listCategories()).map((c) => c.id));
+    let linked = 0;
+    for (const pair of pairs) {
+      const line = lines[pair.line]?.line;
+      const entry = entries[pair.entry];
+      if (!line?.transactionId || !entry) continue;
+      // The bank line of a payment on an uncovered day may still come: don't take a neighbour's.
+      if (pair.daysApart > 0 && !isFullyCovered(entry.day, covered)) continue;
+
+      const { copy, details } = await detailsOfCopy(line.transactionId);
+      await enrichEntry(entry.id, facts(line), details);
+      const mine = await repo.get(entry.id);
+      const filed = copy.category?.id;
+      if (mine?.category === null && usable.has(filed)) {
+        await repo.update(entry.id, { categoryId: filed }, actor);
+      }
+      await tx
+        .update(statementLines)
+        .set({
+          state: "matched",
+          transactionId: entry.id,
+          isHistory: false,
+          updatedAt: sql`now()`,
+        })
+        .where(eq(statementLines.id, line.id));
+      if (!copy.deletedAt) await repo.softDelete(copy.id, actor);
+      await closeAnswered(entry.id);
+      linked++;
+    }
+    return linked;
+  }
+
+  /** Catches up with everything done in the chat since the last import. Returns new links. */
+  async function settle(account: number): Promise<number> {
+    await settleStale(account);
+    return rematch(account);
+  }
+
+  /** Like lock(), but returns false instead of waiting. */
+  async function tryLock(): Promise<boolean> {
+    const [row] = await tx.execute<{ ok: boolean }>(
+      sql`select pg_try_advisory_xact_lock(${LOCK_KEY}) as ok`,
+    );
+    return row?.ok === true;
+  }
+
   return {
     repo,
+    tryLock,
     lock: () => tx.execute(sql`select pg_advisory_xact_lock(${LOCK_KEY})`),
     accountId,
     startDay,
@@ -354,7 +493,8 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     confirmSeparate,
     close,
     closeAnswered,
-    settleStale,
+    settle,
+    rematch,
     flagMissing,
   };
 }

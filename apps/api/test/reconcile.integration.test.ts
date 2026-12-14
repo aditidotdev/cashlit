@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadAppConfig } from "../src/config";
 import { createCipher } from "../src/crypto";
@@ -484,6 +484,148 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
       .innerJoin(statementLines, and(eq(statementLines.transactionId, transactions.id)));
     expect(linked).toHaveLength(650);
   }, 30_000);
+
+  describe("entries logged or corrected after the import", () => {
+    const bank = bankAccount([
+      ["2026-11-03", -999],
+      ["2026-11-07", -80, { payee: "ROHIT K", upiId: "rohit" }],
+      ["2026-11-09", -50],
+    ]);
+    const file = () => bank.file("2026-11-01", "2026-11-12");
+    const copyOf = async (rupees: number) =>
+      (await active()).find((t) => t.source === "statement" && t.amountPaise === rupees * 100);
+    const sourcesOf = async (rupees: number) =>
+      (await active()).filter((t) => t.amountPaise === rupees * 100).map((t) => t.source);
+
+    it("a corrected date links the entry and undoes the copy", async () => {
+      await log(2, 5);
+      const mine = await log(12, 80, { note: "lunch" });
+      await load(file());
+      expect(await sourcesOf(80)).toEqual(["statement", "manual"]); // counted twice
+
+      const copy = await copyOf(80);
+      await repo.update(copy?.id as string, { categoryId: catId.food }, "bot");
+      await repo.update(mine.id, { occurredAt: on(7) }, "bot");
+      expect(await reconciler.settle()).toBe(1);
+
+      expect(await sourcesOf(80)).toEqual(["manual"]);
+      expect(await repo.get(mine.id)).toMatchObject({
+        note: "lunch",
+        category: { slug: "food" },
+        payeeName: "ROHIT K",
+        payeeFromBank: true,
+        refNo: expect.any(String),
+      });
+      expect((await repo.get(copy?.id as string))?.deletedAt).toBeInstanceOf(Date);
+      expect((await queries.status()).unexplained.undone.count).toBe(0);
+
+      // Settled: running it again or importing the file again changes nothing.
+      expect(await reconciler.settle()).toBe(0);
+      expect((await load(file())).counts).toMatchObject({ known: 3, added: 0, matched: 0 });
+      expect(await sourcesOf(80)).toEqual(["manual"]);
+    });
+
+    it("opening /review is enough for entries corrected earlier", async () => {
+      const mine = await log(12, 80);
+      await load(file());
+      await repo.update(mine.id, { occurredAt: on(7) }, "bot");
+      await queries.nextReview();
+      expect(await sourcesOf(80)).toEqual(["manual"]);
+    });
+
+    it("so does a corrected amount, and a payment logged late, even an old one", async () => {
+      const typo = await log(9, 500);
+      await load(file());
+      await repo.update(typo.id, { amountPaise: 5_000 }, "bot");
+      await log(7, 80);
+      await log(3, 999); // history until now
+      expect(await reconciler.settle()).toBe(3);
+      expect((await active()).map((t) => t.source)).toEqual(["manual", "manual", "manual"]);
+      const lines = await db.select().from(statementLines);
+      expect(lines.every((l) => l.state === "matched" && !l.isHistory)).toBe(true);
+    });
+
+    it("keeps the owner's category over the one on the copy", async () => {
+      const mine = await log(12, 80, { categoryId: catId.chai_snacks });
+      await load(file());
+      await repo.update((await copyOf(80))?.id as string, { categoryId: catId.food }, "bot");
+      await repo.update(mine.id, { occurredAt: on(7) }, "bot");
+      await reconciler.settle();
+      expect((await repo.get(mine.id))?.category?.slug).toBe("chai_snacks");
+    });
+
+    it("links the line when the owner already undid the copy", async () => {
+      const mine = await log(12, 80);
+      await load(file());
+      await repo.softDelete((await copyOf(80))?.id as string, "bot");
+      await repo.update(mine.id, { occurredAt: on(7) }, "bot");
+      expect((await queries.status()).unexplained.undone.count).toBe(1);
+      expect(await reconciler.settle()).toBe(1);
+      expect((await queries.status()).unexplained.undone.count).toBe(0);
+      expect(await sourcesOf(80)).toEqual(["manual"]);
+    });
+
+    it("never overrides 'separate' or 'keep'", async () => {
+      await log(12, 5);
+      const apart = await log(4, 80); // 3 days from the bank's line
+      const odd = await log(5, 333);
+      await load(bank.file("2026-11-01", "2026-11-20"));
+      for (let items = await openItems(); items.length > 0; items = await openItems()) {
+        const item = items[0];
+        const a = item?.kind === "confirm_match" ? "separate" : "keep";
+        await reconciler.resolve(item?.id as string, a, "bot");
+      }
+      await repo.update(apart.id, { occurredAt: on(7) }, "bot");
+      await repo.update(odd.id, { amountPaise: 5_000, occurredAt: on(9) }, "bot");
+      expect(await reconciler.settle()).toBe(0);
+      expect(await sourcesOf(80)).toEqual(["statement", "manual"]);
+    });
+
+    it("a day apart links only when the bank has shown all of the entry's day", async () => {
+      await log(1, 5);
+      await load(bank.file("2026-11-01", "2026-11-07", { lastDayPartial: true }));
+      const mine = await log(8, 80); // not covered: its own line may still come
+      expect(await reconciler.settle()).toBe(0);
+      await load(file()); // 8 Nov is covered now, and has no line of its own
+      expect(await sourcesOf(80)).toEqual(["manual"]);
+      expect((await repo.get(mine.id))?.refNo).not.toBeNull();
+    });
+
+    it("leaves pairs further apart to /review", async () => {
+      await load(file());
+      await log(10, 80);
+      expect(await reconciler.settle()).toBe(0);
+      expect(await sourcesOf(80)).toEqual(["statement", "manual"]);
+    });
+
+    it("identical payments the bank lists separately all stay", async () => {
+      for (let i = 0; i < 3; i++) await log(9, 20);
+      const seven = Array.from({ length: 7 }, (): [string, number] => ["2026-11-09", -20]);
+      await load(bankAccount(seven).file("2026-11-01", "2026-11-12"));
+      expect(await reconciler.settle()).toBe(0);
+      expect(await active()).toHaveLength(7);
+    });
+
+    it("ignores copies hidden by /delete_all, whose undo brings them back", async () => {
+      await load(file());
+      const { batchId } = await repo.softDeleteAll("bot");
+      await log(7, 80);
+      expect(await reconciler.settle()).toBe(0);
+      await repo.restoreAll(batchId, "bot");
+      expect(await reconciler.settle()).toBe(1);
+      expect(await sourcesOf(80)).toEqual(["manual"]);
+    });
+
+    it("doesn't wait for a running import", async () => {
+      await load(file());
+      await log(7, 80);
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(4201)`);
+        expect(await reconciler.settle()).toBe(0);
+      });
+      expect(await reconciler.settle()).toBe(1);
+    });
+  });
 
   describe("what's left to look at", () => {
     const none = { count: 0, totalPaise: 0 };

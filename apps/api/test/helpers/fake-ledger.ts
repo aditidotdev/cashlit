@@ -108,6 +108,7 @@ export const emptyReport: ImportReport = {
 export function fakeReconcileDeps() {
   const none = { count: 0, totalPaise: 0 };
   const reconciler = {
+    settle: vi.fn<Reconciler["settle"]>(async () => 0),
     importStatement: vi.fn<Reconciler["importStatement"]>(async () => emptyReport),
     resolve: vi.fn<Reconciler["resolve"]>(async () => ({
       changed: true,

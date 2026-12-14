@@ -56,7 +56,10 @@ export function buildApp(deps: AppDeps) {
     }
   });
 
-  registerLedgerRoutes(app, deps.ledger);
+  registerLedgerRoutes(app, {
+    ...deps.ledger,
+    afterChange: () => deps.reconcile.reconciler.settle(),
+  });
   registerExportRoutes(app, { ...deps.exports, repo: deps.ledger.repo, now: deps.ledger.now });
   registerReconcileRoutes(app, {
     ...deps.reconcile,

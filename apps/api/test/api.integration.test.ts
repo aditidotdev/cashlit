@@ -15,6 +15,7 @@ import { createReconciler } from "../src/reconcile";
 import { createReconcileQueries } from "../src/reconcile/queries";
 import { createSettingsRepo } from "../src/settings";
 import { createStatusRepo } from "../src/status";
+import { bankAccount } from "./helpers/bank-file";
 import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
 
 // The whole path with no fakes: HTTP → validation → parser → repo → Postgres (test DB).
@@ -225,5 +226,30 @@ describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
     // Rows are never removed.
     const total = await conn.db.execute<{ n: string }>(sql`select count(*) as n from transactions`);
     expect(total[0]?.n).toBe("2");
+  });
+
+  it("correcting a date in the chat links the entry to its bank line at once", async () => {
+    const entry = (await quickLog("80 lunch", "tg:1:1")).json().transaction; // dated 13 Dec
+    const file = bankAccount([["2026-12-07", -80, { payee: "ROHIT K" }]]).file(
+      "2026-12-01",
+      "2026-12-12",
+    );
+    const imported = await app.inject({
+      method: "POST",
+      url: "/v1/statements/import",
+      headers,
+      payload: { dryRun: false, statement: file },
+    });
+    expect(imported.json().counts).toMatchObject({ added: 1, matched: 0 });
+    expect((await summary("month")).debit).toMatchObject({ totalPaise: 16_000, count: 2 });
+
+    const patched = await app.inject({
+      method: "PATCH",
+      url: `/v1/transactions/${entry.id}`,
+      headers,
+      payload: { dateText: "7/12" },
+    });
+    expect(patched.json().transaction).toMatchObject({ id: entry.id, payeeFromBank: true });
+    expect((await summary("month")).debit).toMatchObject({ totalPaise: 8_000, count: 1 });
   });
 });

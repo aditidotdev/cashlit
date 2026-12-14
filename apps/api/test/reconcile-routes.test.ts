@@ -159,6 +159,27 @@ describe("POST /v1/statements/import", () => {
   });
 });
 
+describe("after an entry changes", () => {
+  it.each([
+    ["POST", "/v1/quick-log", { text: "250 chai" }],
+    ["PATCH", `/v1/transactions/${TX_ID}`, { note: "x" }],
+    ["POST", `/v1/transactions/${TX_ID}/restore`, undefined],
+  ] as const)("%s %s looks for its bank line", async (method, url, payload) => {
+    const { app, reconciler } = setup();
+    await app.inject({ method, url, headers: AUTH, payload });
+    expect(reconciler.settle).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failure there doesn't fail the saved change, or leak into the log", async () => {
+    const { app, reconciler, logs } = setup();
+    reconciler.settle.mockRejectedValue(new Error("update SECRETPAYEE failed"));
+    const res = await post(app, "/v1/quick-log", { text: "250 chai" });
+    expect(res.statusCode).toBe(201);
+    expect(logs.join("")).toContain("after_change_failed");
+    expect(logs.join("")).not.toContain("SECRETPAYEE");
+  });
+});
+
 describe("review", () => {
   it("returns a card with the bank's date and amount", async () => {
     const { app, queries } = setup();

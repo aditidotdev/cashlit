@@ -1,10 +1,11 @@
+import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import { type AppConfig, kindFits } from "../config";
 import { formatPaise, parseAmountToPaise } from "../ledger/money";
 import { PERIODS, parseDateText, periodBounds, withLocalDate } from "../ledger/periods";
 import type { QuickLogParser } from "../ledger/quicklog";
 import type { LedgerRepo, Summary, SummarySide, TransactionView } from "../ledger/repo";
-import { type App, actorOf, idParams, parse, ValidationError } from "./http";
+import { type App, actorOf, idParams, parse, safeErrorInfo, ValidationError } from "./http";
 
 export interface LedgerRouteDeps {
   repo: LedgerRepo;
@@ -12,6 +13,8 @@ export interface LedgerRouteDeps {
   parseQuickLog: QuickLogParser;
   /** Injectable clock for tests. */
   now?: () => Date;
+  /** Runs after an entry was logged, edited or restored. Returns how many entries it changed. */
+  afterChange?: () => Promise<number>;
 }
 
 // ---------------------------------------------------------------------------
@@ -75,6 +78,20 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
   const { repo, config } = deps;
   const limits = config.ledger.limits;
   const now = deps.now ?? (() => new Date());
+
+  /** The entry as it is once the follow-up ran. The change is saved, so a failure is only logged. */
+  async function followUp(
+    req: Pick<FastifyRequest, "log">,
+    saved: TransactionView,
+  ): Promise<TransactionView> {
+    try {
+      const changed = (await deps.afterChange?.()) ?? 0;
+      return changed > 0 ? ((await repo.get(saved.id)) ?? saved) : saved;
+    } catch (err) {
+      req.log.error({ event: "after_change_failed", error: safeErrorInfo(err) }, "not re-matched");
+      return saved;
+    }
+  }
 
   // --- input schemas, limits from config/ledger.yaml ---
   const amountPaise = z.number().int().min(limits.min_amount_paise).max(limits.max_amount_paise);
@@ -149,7 +166,7 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
     const categoryId = parsed.categorySlug
       ? (categories.find((c) => c.slug === parsed.categorySlug)?.id ?? null)
       : null;
-    const { created, transaction } = await repo.create(
+    const { created, transaction: saved } = await repo.create(
       {
         amountPaise: parsed.amountPaise,
         direction: parsed.direction,
@@ -163,6 +180,7 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
       },
       actor,
     );
+    const transaction = created ? await followUp(req, saved) : saved;
     return reply.code(created ? 201 : 200).send({
       created,
       needsCategory: transaction.category === null,
@@ -173,7 +191,7 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
   // --- structured create (dashboard, scripts) ---
   app.post("/v1/transactions", async (req, reply) => {
     const body = parse(createBody, req.body);
-    const { created, transaction } = await repo.create(
+    const { created, transaction: saved } = await repo.create(
       {
         ...body,
         occurredAt: body.occurredAt ?? now(),
@@ -183,6 +201,7 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
       },
       actorOf(req),
     );
+    const transaction = created ? await followUp(req, saved) : saved;
     return reply
       .code(created ? 201 : 200)
       .send({ created, transaction: transactionDto(transaction) });
@@ -218,7 +237,8 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
       if (!current) return reply.code(404).send({ error: "not_found" });
       patch.occurredAt = withLocalDate(current.occurredAt, date, tz); // keep the time of day
     }
-    return { transaction: transactionDto(await repo.update(id, patch, actor)) };
+    const saved = await repo.update(id, patch, actor);
+    return { transaction: transactionDto(await followUp(req, saved)) };
   });
 
   app.delete("/v1/transactions/:id", async (req) => {
@@ -230,7 +250,7 @@ export function registerLedgerRoutes(app: App, deps: LedgerRouteDeps): void {
   app.post("/v1/transactions/:id/restore", async (req) => {
     const { id } = parse(idParams, req.params, "id");
     const { changed, transaction } = await repo.restore(id, actorOf(req));
-    return { changed, transaction: transactionDto(transaction) };
+    return { changed, transaction: transactionDto(await followUp(req, transaction)) };
   });
 
   // --- totals ---

@@ -45,6 +45,12 @@ export const ANSWERS = ["same", "separate", "cash", "duplicate", "keep"] as cons
 export type Answer = (typeof ANSWERS)[number];
 
 export interface Reconciler {
+  /**
+   * Run after an entry was logged or changed: it may be a payment an earlier
+   * import already added. Returns how many entries were linked to a bank line.
+   * Does nothing while an import is running; the next review or import catches up.
+   */
+  settle(): Promise<number>;
   /** All or nothing. A dry run does exactly the same work, then rolls it back. */
   importStatement(
     input: StatementInput,
@@ -103,7 +109,7 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
         const filesBefore = await store.files(account);
         const latest = filesBefore.at(-1);
         if (latest && latest.last4 !== s.accountLast4) throw new StatementRejected("wrong_account");
-        await store.settleStale(account);
+        await store.settle(account);
 
         // Which lines are new?
         const keys = lineIdentities(s.lines).map((id) =>
@@ -215,6 +221,8 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
           };
         }
 
+        // Days that are covered only now can settle entries next to an earlier line.
+        await store.rematch(account);
         report.counts.missing = await store.flagMissing(account);
         report.gaps = coverageGaps(await store.files(account));
         if (dryRun) throw new DryRun(report);
@@ -229,12 +237,21 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
       }
     },
 
+    async settle() {
+      return db.transaction(async (tx) => {
+        const store = createStore(tx, cipher, config, "system");
+        // Waiting for an import could outlast the bot's timeout, and the change is saved already.
+        if (!(await store.tryLock())) return 0;
+        return store.settle(await store.accountId());
+      });
+    },
+
     async resolve(reviewId, answer, actor) {
       return db.transaction(async (tx) => {
         const store = createStore(tx, cipher, config, actor);
         await store.lock();
         const account = await store.accountId();
-        await store.settleStale(account);
+        await store.settle(account);
         const [item] = await tx.select().from(reviewItems).where(eq(reviewItems.id, reviewId));
         // Already answered (a second tap, or settled by an edit): nothing left to do.
         if (!item) throw new LedgerError("not_found");

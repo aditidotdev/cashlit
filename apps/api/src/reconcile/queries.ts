@@ -126,7 +126,7 @@ export function createReconcileQueries(
       return db.transaction(async (tx) => {
         const store = createStore(tx, cipher, config, "system");
         await store.lock();
-        await store.settleStale(await store.accountId());
+        await store.settle(await store.accountId());
 
         const open = await tx
           .select({ item: reviewItems, line: statementLines })

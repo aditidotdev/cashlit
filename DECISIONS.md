@@ -304,3 +304,14 @@ Each reminder has a unique key made of its kind and the covered day, so it goes 
 
 **Why:** Polling keeps the bot a plain API client, with no port of its own and no queue. Confirming after sending means a failure delays a reminder instead of losing it. BullMQ would add a moving part for one check every few minutes; it can come with the Stage 3 jobs.
 **Trade-off:** If the bot crashes between sending and confirming, that reminder arrives twice. While the laptop is off nothing is sent; it arrives after the next start outside quiet hours. Days missing in the middle don't trigger a reminder, only `/status` shows them. Before the first import there is no reminder.
+
+## D-036 · Entries are matched again after they change (Stage 2)
+
+**Decision:** Matching with the bank no longer happens only during an import. It also runs right after an entry is logged, edited or restored, and whenever `/review` or `/status` is opened. If an entry logged by hand turns out to be a payment the import had already added, the bank line is linked to the owner's entry and the import's copy is soft-deleted. The owner's entry keeps its note and category; if it has no category, it takes the one chosen on the copy.
+
+Only pairs an import would link without asking are linked: same amount and direction, at most 1 day apart. A pair 1 day apart also needs the entry's day to be fully covered by a statement, because otherwise the entry's own bank line may still be on its way. Entries answered with "separate" or "keep" are never touched, and neither are copies hidden by `/delete_all`.
+
+The check never waits for a running import, and if it fails the saved change stays; the next `/review` or import catches up.
+
+**Why:** The first real import showed the gap. An entry logged a few days late had the wrong date during the import, so its bank line got an entry of its own. Correcting the date afterwards left the payment counted twice, with nothing to notice it.
+**Trade-off:** One more query after each change. A note typed on the copy stays on the deleted copy, because it can't be told apart from the bank's own text, which must not reach the chat.
