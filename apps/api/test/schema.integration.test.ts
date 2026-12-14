@@ -68,19 +68,22 @@ describe.skipIf(!testDbUrl)("ledger schema and reference sync (Postgres)", () =>
   describe("syncReferenceData", () => {
     it("inserts every category from config with the right parents and kinds", async () => {
       const result = await syncReferenceData(db, config);
-      const expected = flattenCategories(config.categories).length; // 14 top-level + 31 children
-      expect(expected).toBe(45);
+      const expected = flattenCategories(config.categories).length; // 14 top-level + 11 children
+      expect(expected).toBe(25);
       expect(result.categories).toEqual({ inserted: expected, updated: 0, archived: 0 });
       expect(await db.select().from(categories)).toHaveLength(expected);
       expect(result.accounts).toEqual({ inserted: 2, updated: 0, archived: 0 });
 
-      const food = await categoryBySlug("food");
-      const chai = await categoryBySlug("chai_snacks");
+      const bills = await categoryBySlug("bills");
+      const internet = await categoryBySlug("mobile_internet");
       const salary = await categoryBySlug("salary");
-      expect(food).toMatchObject({ parentId: null, kind: "expense", emoji: "🍽️" });
-      expect(chai).toMatchObject({ parentId: food?.id, kind: "expense", name: "Chai & snacks" });
+      expect(bills).toMatchObject({ parentId: null, kind: "expense", emoji: "🧾" });
+      expect(internet).toMatchObject({
+        parentId: bills?.id,
+        kind: "expense",
+        name: "Mobile & internet",
+      });
       expect(salary?.kind).toBe("income");
-      expect((await categoryBySlug("metro_bus"))?.name).toBe("Metro, bus & train");
       // ids fit Telegram's 64-byte button data with room to spare
       const [{ maxId } = { maxId: 0 }] = await db
         .select({ maxId: sql<number>`max(${categories.id})` })
@@ -99,16 +102,15 @@ describe.skipIf(!testDbUrl)("ledger schema and reference sync (Postgres)", () =>
 
     it("updates a renamed category in place, keeping its id", async () => {
       await syncReferenceData(db, config);
-      const idBefore = (await categoryBySlug("chai_snacks"))?.id;
+      const idBefore = (await categoryBySlug("eating_out"))?.id;
       const changed = cloneConfig();
-      const food = changed.categories.categories.find((c) => c.slug === "food");
-      const chai = food?.children.find((c) => c.slug === "chai_snacks");
-      if (chai) chai.name = "Tea & snacks";
+      const eatingOut = changed.categories.categories.find((c) => c.slug === "eating_out");
+      if (eatingOut) eatingOut.name = "Food & drinks";
       const result = await syncReferenceData(db, changed);
       expect(result.categories).toEqual({ inserted: 0, updated: 1, archived: 0 });
-      expect(await categoryBySlug("chai_snacks")).toMatchObject({
+      expect(await categoryBySlug("eating_out")).toMatchObject({
         id: idBefore,
-        name: "Tea & snacks",
+        name: "Food & drinks",
       });
     });
 

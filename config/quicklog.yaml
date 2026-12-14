@@ -42,9 +42,28 @@ date_words:
 
 # Category slug → words that pick it. First matching word in the text wins.
 category_keywords:
-  food: [food]
-  chai_snacks: [chai, tea, coffee, snacks, snack, samosa, biscuits, juice]
-  eating_out: [lunch, dinner, breakfast, swiggy, zomato, restaurant, pizza, burger, dosa, thali]
+  eating_out:
+    [
+      food,
+      chai,
+      tea,
+      coffee,
+      snacks,
+      snack,
+      samosa,
+      biscuits,
+      juice,
+      lunch,
+      dinner,
+      breakfast,
+      swiggy,
+      zomato,
+      restaurant,
+      pizza,
+      burger,
+      dosa,
+      thali,
+    ]
   groceries:
     [
       groceries,
@@ -59,27 +78,35 @@ category_keywords:
       milk,
       doodh,
     ]
-  auto_cab: [auto, cab, uber, ola, rapido, taxi]
-  metro_bus: [metro, bus, train, irctc]
-  fuel: [petrol, diesel, fuel]
-  rent: [rent]
-  maintenance: [repair, repairs, plumber, electrician]
+  transport: [auto, cab, uber, ola, rapido, taxi, metro, bus, train, irctc, petrol, diesel, fuel]
+  bills: [rent]
   electricity: [electricity, bijli]
   mobile_internet: [recharge, wifi, broadband, internet, jio, airtel]
   subscriptions: [netflix, spotify, prime, hotstar, youtube]
-  clothes: [clothes, shirt, jeans, shoes, kurta]
-  electronics: [charger, earphones, headphones, laptop]
-  household: [detergent, soap, shampoo, toiletries]
+  shopping:
+    [
+      clothes,
+      shirt,
+      jeans,
+      shoes,
+      kurta,
+      charger,
+      earphones,
+      headphones,
+      laptop,
+      detergent,
+      soap,
+      shampoo,
+      toiletries,
+    ]
   medicines: [medicine, medicines, pharmacy, chemist, tablets]
   doctor: [doctor, clinic, hospital, test, checkup]
   fitness: [gym, yoga]
   personal_care: [haircut, salon, parlour, makeup, cosmetics, skincare, lipstick]
-  movies_events: [movie, movies, cinema, concert, tickets]
-  outings: [outing, party]
+  entertainment: [movie, movies, cinema, concert, tickets, outing, party]
   travel: [flight, hotel, trip]
-  courses: [course, fees, tuition]
-  books: [book, books, stationery]
-  gifts_given: [gift]
+  education: [course, fees, tuition, book, books, stationery]
+  family: [gift]
+  other_expense: [repair, repairs, plumber, electrician]
   salary: [salary]
-  refund: [refund, cashback]
-  interest: [interest]
+  income: [refund, cashback, interest]

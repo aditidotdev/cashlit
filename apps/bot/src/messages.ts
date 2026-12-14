@@ -125,7 +125,7 @@ export const START_REPLY_API_DOWN =
 
 export const HELP_REPLY = [
   "📒 Log money by sending one message:",
-  "250 chai → ₹250 on Chai & snacks (UPI)",
+  "250 chai → ₹250 on Eating out / Ordered (UPI)",
   "120 auto cash → paid in cash",
   "₹1,250.50 groceries card",
   "1.5k rent netbanking → ₹1,500",

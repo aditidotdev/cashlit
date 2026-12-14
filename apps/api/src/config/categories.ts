@@ -15,12 +15,25 @@ const topSchema = z.strictObject({
 });
 
 export const categoriesSchema = z
-  .strictObject({ categories: z.array(topSchema).min(1) })
+  .strictObject({
+    categories: z.array(topSchema).min(1),
+    /** Removed slug → the category its saved entries move to (D-038). */
+    moved: z.record(slug, slug).default({}),
+  })
   .superRefine((cfg, ctx) => {
     const all = cfg.categories.flatMap((c) => [c.slug, ...c.children.map((ch) => ch.slug)]);
     const dup = firstDuplicate(all);
     if (dup)
       ctx.addIssue({ code: "custom", path: ["categories"], message: `duplicate slug "${dup}"` });
+    const inTree = new Set(all);
+    for (const [from, to] of Object.entries(cfg.moved)) {
+      const message = inTree.has(from)
+        ? `"${from}" is still a category`
+        : inTree.has(to)
+          ? null
+          : `unknown category "${to}"`;
+      if (message) ctx.addIssue({ code: "custom", path: ["moved", from], message });
+    }
     for (const kind of ["expense", "income"] as const) {
       if (!cfg.categories.some((c) => c.kind === kind)) {
         ctx.addIssue({

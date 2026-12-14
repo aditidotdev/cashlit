@@ -106,7 +106,7 @@ describe("quick-log parser edges", () => {
 describe("parts of a known total (the Split button)", () => {
   const parseParts = createPartsParser(config);
   const split = [
-    { amountPaise: 30_000, categorySlug: "food", label: "food" },
+    { amountPaise: 30_000, categorySlug: "eating_out", label: "food" },
     { amountPaise: 20_000, categorySlug: "personal_care", label: "makeup" },
   ];
 

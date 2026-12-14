@@ -56,7 +56,7 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
     categoryId: slug === null ? null : (catId[slug] as number),
     label,
   });
-  const blinkit = () => [part(300, "food"), part(200, "personal_care", "makeup")];
+  const blinkit = () => [part(300, "eating_out", "food"), part(200, "personal_care", "makeup")];
   const log = async (day: number, rupees: number, over: Partial<NewTransaction> = {}) =>
     (
       await repo.create(
@@ -82,7 +82,7 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
       .from(transactionParts)
       .where(and(eq(transactionParts.transactionId, id), isNull(transactionParts.deletedAt)));
   const shape = [
-    { position: 1, amountPaise: 30_000, category: { slug: "food" }, label: "food" },
+    { position: 1, amountPaise: 30_000, category: { slug: "eating_out" }, label: "food" },
     { position: 2, amountPaise: 20_000, category: { slug: "personal_care" }, label: "makeup" },
   ];
 
@@ -101,9 +101,9 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
 
     it("counts each part in its category, but the payment once", async () => {
       await order();
-      await log(6, 50, { categoryId: catId.chai_snacks as number });
+      await log(6, 50, { categoryId: catId.eating_out as number });
       const s = await month();
-      expect(await spentOn()).toEqual({ food: 35_000, personal_care: 20_000 });
+      expect(await spentOn()).toEqual({ eating_out: 35_000, personal_care: 20_000 });
       expect(s.debit).toMatchObject({ totalPaise: 55_000, count: 2 });
       expect(s.count).toBe(2);
     });
@@ -120,17 +120,28 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
     it("refuses parts that don't fit", async () => {
       const refuse = (over: Partial<NewTransaction>, field: string) =>
         expect(log(5, 500, over)).rejects.toMatchObject({ code: "invalid", field });
-      await refuse({ parts: [part(300, "food"), part(180, "personal_care")] }, "parts");
-      await refuse({ parts: [part(500, "food")] }, "parts");
+      await refuse(
+        { parts: [part(300, "eating_out", "food"), part(180, "personal_care")] },
+        "parts",
+      );
+      await refuse({ parts: [part(500, "eating_out", "food")] }, "parts");
       await refuse({ parts: blinkit(), direction: "credit" }, "parts");
-      await refuse({ parts: blinkit(), categoryId: catId.food as number }, "parts");
-      await refuse({ parts: [part(300, "food"), part(200, "salary")] }, "categoryKind");
-      await refuse({ parts: [part(300, "food"), part(200, "cash_withdrawal")] }, "categoryKind");
+      await refuse({ parts: blinkit(), categoryId: catId.eating_out as number }, "parts");
+      await refuse(
+        { parts: [part(300, "eating_out", "food"), part(200, "salary")] },
+        "categoryKind",
+      );
+      await refuse(
+        { parts: [part(300, "eating_out", "food"), part(200, "cash_withdrawal")] },
+        "categoryKind",
+      );
       expect(await repo.countActive()).toBe(0);
     });
 
     it("is unconfirmed until every part has a category", async () => {
-      const t = await log(5, 500, { parts: [part(300, "food"), part(200, null, "eyeliner")] });
+      const t = await log(5, 500, {
+        parts: [part(300, "eating_out", "food"), part(200, null, "eyeliner")],
+      });
       expect(t.status).toBe("unconfirmed");
       const filed = await repo.update(
         t.id,
@@ -151,8 +162,12 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
       const split = await repo.update(t.id, { parts: blinkit() }, "bot");
       expect(split).toMatchObject({ category: null, parts: shape });
 
-      await repo.update(t.id, { parts: [part(100, "food"), part(400, "clothes")] }, "bot");
-      expect(await spentOn()).toEqual({ food: 10_000, shopping: 40_000 });
+      await repo.update(
+        t.id,
+        { parts: [part(100, "eating_out", "food"), part(400, "shopping")] },
+        "bot",
+      );
+      expect(await spentOn()).toEqual({ eating_out: 10_000, shopping: 40_000 });
       const joined = await repo.update(t.id, { parts: null }, "bot");
       expect(joined).toMatchObject({ parts: [], category: null, status: "unconfirmed" });
 
@@ -182,7 +197,7 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
       for (const patch of [
         { amountPaise: 60_000 },
         { direction: "credit" as const },
-        { categoryId: catId.food as number },
+        { categoryId: catId.eating_out as number },
         { categoryId: null },
       ]) {
         await expect(repo.update(t.id, patch, "bot")).rejects.toMatchObject({ code: "split" });
@@ -199,7 +214,7 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
       const { batchId } = await repo.softDeleteAll("bot");
       expect(await spentOn()).toEqual({});
       await repo.restoreAll(batchId, "bot");
-      expect(await spentOn()).toEqual({ food: 30_000, personal_care: 20_000 });
+      expect(await spentOn()).toEqual({ eating_out: 30_000, personal_care: 20_000 });
     });
 
     it("the CSV has a row per part, and its amounts add up to the ledger's", async () => {
@@ -208,7 +223,7 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
       const csv = buildCsv(await repo.exportRows(), await repo.listCategories());
       const rows = csv.trim().split("\r\n").slice(1);
       expect(rows.map((r) => r.split(",").filter((_, i) => [1, 3, 8, 13].includes(i)))).toEqual([
-        ["300.00", "Food", "blinkit · food", "1/2"],
+        ["300.00", "Eating out / Ordered", "blinkit · food", "1/2"],
         ["200.00", "Personal care", "blinkit · makeup", "2/2"],
         ["50.00", "", "", ""],
       ]);
@@ -236,7 +251,7 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
       const entry = (set: object) => () =>
         db.update(transactions).set(set).where(eq(transactions.id, t.id));
       expect(await atCommit(entry({ amountPaise: 60_000 }))).toBe(FIT);
-      expect(await atCommit(entry({ categoryId: catId.food }))).toBe(FIT);
+      expect(await atCommit(entry({ categoryId: catId.eating_out }))).toBe(FIT);
       expect(await atCommit(entry({ direction: "credit" }))).toBe(FIT);
       expect(await atCommit(() => db.update(transactionParts).set({ amountPaise: 1 }))).toBe(FIT);
       const plain = await log(6, 100);
@@ -273,7 +288,7 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
         refNo: "612345678901",
         payeeName: "BLINKIT",
       });
-      expect(await spentOn()).toEqual({ food: 30_000, personal_care: 20_000 });
+      expect(await spentOn()).toEqual({ eating_out: 30_000, personal_care: 20_000 });
       expect(await queries.nextReview()).toEqual({ remaining: 0, card: null });
     });
 
@@ -291,13 +306,17 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
     });
 
     it("an order that was never logged can be split afterwards", async () => {
-      await log(1, 10, { categoryId: catId.food as number, paymentMethod: "cash" });
+      await log(1, 10, { categoryId: catId.eating_out as number, paymentMethod: "cash" });
       await load(file());
       const { card } = await queries.nextReview();
       expect(card).toMatchObject({ type: "needs_category", transaction: { amountPaise: 50_000 } });
       const id = card?.transaction.id as string;
 
-      await repo.update(id, { parts: [part(300, "food"), part(200, null, "makeup")] }, "bot");
+      await repo.update(
+        id,
+        { parts: [part(300, "eating_out", "food"), part(200, null, "makeup")] },
+        "bot",
+      );
       expect((await queries.nextReview()).card).toMatchObject({ transaction: { id } }); // one part left
       await repo.update(id, { parts: blinkit() }, "bot");
       expect((await queries.nextReview()).card).toBeNull();
@@ -307,7 +326,7 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
     });
 
     it("logging a split order after the import replaces the import's copy", async () => {
-      await log(1, 10, { paymentMethod: "cash", categoryId: catId.food as number });
+      await log(1, 10, { paymentMethod: "cash", categoryId: catId.eating_out as number });
       await load(file());
       const t = await order();
       expect(await reconciler.settle()).toBe(1);
@@ -316,7 +335,7 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
     });
 
     it("a split made on the import's copy moves to an entry logged later", async () => {
-      await log(1, 10, { paymentMethod: "cash", categoryId: catId.food as number });
+      await log(1, 10, { paymentMethod: "cash", categoryId: catId.eating_out as number });
       await load(file());
       const copy = (await queries.nextReview()).card?.transaction.id as string;
       await repo.update(copy, { parts: blinkit() }, "bot");
@@ -324,7 +343,7 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
       expect(await reconciler.settle()).toBe(1);
       expect(await repo.get(t.id)).toMatchObject({ parts: shape, note: "blinkit" });
       expect((await repo.get(copy))?.deletedAt).not.toBeNull();
-      expect(await spentOn()).toEqual({ food: 31_000, personal_care: 20_000 });
+      expect(await spentOn()).toEqual({ eating_out: 31_000, personal_care: 20_000 });
     });
   });
 

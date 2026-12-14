@@ -91,7 +91,7 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
     );
 
   it("links a logged entry, adds the rest, and counts everything once", async () => {
-    const tea = await log(5, 20, { categoryId: catId.chai_snacks, note: "masala chai" });
+    const tea = await log(5, 20, { categoryId: catId.eating_out, note: "masala chai" });
     const bank = bankAccount([
       ["2026-11-05", -20, { payee: "TEA STAL", refNo: "612345678901" }],
       ["2026-11-06", -300, { payee: "ROHIT K", note: "movie" }],
@@ -109,7 +109,7 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
       note: "masala chai",
       payeeName: "TEA STAL",
       refNo: "612345678901",
-      category: { slug: "chai_snacks" },
+      category: { slug: "eating_out" },
     });
     expect(second).toMatchObject({
       source: "statement",
@@ -374,7 +374,7 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
     }
     const ok = await repo.update(
       t.id,
-      { note: "tea", categoryId: catId.chai_snacks ?? null, paymentMethod: "card" },
+      { note: "tea", categoryId: catId.eating_out ?? null, paymentMethod: "card" },
       "bot",
     );
     expect(ok).toMatchObject({ note: "tea", paymentMethod: "card" });
@@ -504,14 +504,14 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
       expect(await sourcesOf(80)).toEqual(["statement", "manual"]); // counted twice
 
       const copy = await copyOf(80);
-      await repo.update(copy?.id as string, { categoryId: catId.food }, "bot");
+      await repo.update(copy?.id as string, { categoryId: catId.groceries }, "bot");
       await repo.update(mine.id, { occurredAt: on(7) }, "bot");
       expect(await reconciler.settle()).toBe(1);
 
       expect(await sourcesOf(80)).toEqual(["manual"]);
       expect(await repo.get(mine.id)).toMatchObject({
         note: "lunch",
-        category: { slug: "food" },
+        category: { slug: "groceries" },
         payeeName: "ROHIT K",
         payeeFromBank: true,
         refNo: expect.any(String),
@@ -546,12 +546,12 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
     });
 
     it("keeps the owner's category over the one on the copy", async () => {
-      const mine = await log(12, 80, { categoryId: catId.chai_snacks });
+      const mine = await log(12, 80, { categoryId: catId.eating_out });
       await load(file());
-      await repo.update((await copyOf(80))?.id as string, { categoryId: catId.food }, "bot");
+      await repo.update((await copyOf(80))?.id as string, { categoryId: catId.groceries }, "bot");
       await repo.update(mine.id, { occurredAt: on(7) }, "bot");
       await reconciler.settle();
-      expect((await repo.get(mine.id))?.category?.slug).toBe("chai_snacks");
+      expect((await repo.get(mine.id))?.category?.slug).toBe("eating_out");
     });
 
     it("links the line when the owner already undid the copy", async () => {
@@ -648,7 +648,7 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
     });
 
     it("asks questions first, then for categories, and never about history", async () => {
-      const food = catId.food;
+      const food = catId.groceries;
       const missing = await log(4, 70, { categoryId: food });
       const apart = await log(8, 300, { categoryId: food });
       await load(

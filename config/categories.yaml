@@ -2,37 +2,27 @@
 # and synced into the `categories` table at API start-up.
 #
 # - `slug` is the stable key: never rename a slug that is in use; change `name` instead.
-# - Removing a slug archives the category; it is never deleted.
+# - Removing a slug archives the category; it is never deleted. Also add it to `moved`
+#   below, so entries already saved under it move to another category of the same kind.
 # - `kind` (top level only) says which direction the category fits: expense (money out),
 #   income (money in) or transfer (both). Children inherit it.
 # - transfer is money moved between your own pockets: never counted as spent or received.
 
 categories:
-  - slug: food
-    name: Food
-    emoji: "🍽️"
+  - slug: groceries
+    name: Groceries
+    emoji: "🛒"
     kind: expense
-    children:
-      - { slug: groceries, name: Groceries, emoji: "🛒" }
-      - { slug: eating_out, name: Eating out & delivery, emoji: "🍕" }
-      - { slug: chai_snacks, name: Chai & snacks, emoji: "🍵" }
+
+  - slug: eating_out
+    name: Eating out / Ordered
+    emoji: "🍕"
+    kind: expense
 
   - slug: transport
     name: Transport
     emoji: "🚕"
     kind: expense
-    children:
-      - { slug: auto_cab, name: Auto & cab, emoji: "🛺" }
-      - { slug: metro_bus, name: "Metro, bus & train", emoji: "🚇" }
-      - { slug: fuel, name: Fuel, emoji: "⛽" }
-
-  - slug: housing
-    name: Housing
-    emoji: "🏠"
-    kind: expense
-    children:
-      - { slug: rent, name: Rent, emoji: "🔑" }
-      - { slug: maintenance, name: Maintenance & repairs, emoji: "🔧" }
 
   - slug: bills
     name: Bills
@@ -48,10 +38,6 @@ categories:
     name: Shopping
     emoji: "🛍️"
     kind: expense
-    children:
-      - { slug: clothes, name: Clothes, emoji: "👕" }
-      - { slug: electronics, name: Electronics, emoji: "📱" }
-      - { slug: household, name: Household items, emoji: "🧺" }
 
   - slug: health
     name: Health
@@ -71,9 +57,6 @@ categories:
     name: Entertainment
     emoji: "🎬"
     kind: expense
-    children:
-      - { slug: movies_events, name: Movies & events, emoji: "🎟️" }
-      - { slug: outings, name: Outings, emoji: "🎉" }
 
   - slug: travel
     name: Travel
@@ -84,17 +67,11 @@ categories:
     name: Education
     emoji: "📚"
     kind: expense
-    children:
-      - { slug: courses, name: Courses, emoji: "🎓" }
-      - { slug: books, name: Books, emoji: "📖" }
 
   - slug: family
     name: Family & gifts
     emoji: "👨‍👩‍👧"
     kind: expense
-    children:
-      - { slug: family_support, name: Family support, emoji: "🤝" }
-      - { slug: gifts_given, name: Gifts given, emoji: "🎁" }
 
   - slug: other_expense
     name: Other
@@ -108,9 +85,6 @@ categories:
     children:
       - { slug: salary, name: Salary, emoji: "💼" }
       - { slug: gift_received, name: Gift received, emoji: "🎁" }
-      - { slug: refund, name: Refund & cashback, emoji: "↩️" }
-      - { slug: interest, name: Interest, emoji: "🏦" }
-      - { slug: other_income, name: Other income, emoji: "➕" }
 
   - slug: transfers
     name: Transfers
@@ -119,3 +93,27 @@ categories:
     children:
       - { slug: cash_withdrawal, name: Cash withdrawal, emoji: "🏧" }
       - { slug: own_account, name: Own account, emoji: "👛" }
+
+# Removed category → the one its saved entries moved to (DECISIONS.md D-038).
+# Keep old lines: a ledger restored from a backup may still need them.
+moved:
+  food: eating_out
+  chai_snacks: eating_out
+  auto_cab: transport
+  metro_bus: transport
+  fuel: transport
+  housing: other_expense
+  rent: bills
+  maintenance: other_expense
+  clothes: shopping
+  electronics: shopping
+  household: shopping
+  movies_events: entertainment
+  outings: entertainment
+  courses: education
+  books: education
+  family_support: family
+  gifts_given: family
+  refund: income
+  interest: income
+  other_income: income

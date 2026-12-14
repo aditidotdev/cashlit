@@ -94,7 +94,7 @@ describe("POST /v1/quick-log", () => {
         direction: "debit",
         occurredAt: NOW,
         paymentMethod: "upi",
-        categoryId: 16,
+        categoryId: 1,
         parts: [],
         payeeName: null,
         note: "chai",
@@ -106,7 +106,7 @@ describe("POST /v1/quick-log", () => {
     expect(res.json()).toMatchObject({
       created: true,
       needsCategory: false,
-      transaction: { id: TX_ID, amount: "₹250", category: { slug: "chai_snacks" }, deleted: false },
+      transaction: { id: TX_ID, amount: "₹250", category: { slug: "eating_out" }, deleted: false },
     });
   });
 
@@ -382,7 +382,7 @@ describe("GET /v1/summary", () => {
         count: 2,
         byCategory: [
           {
-            category: { id: 1, slug: "food", name: "Food", emoji: "🍽️" },
+            category: { id: 1, slug: "eating_out", name: "Eating out / Ordered", emoji: "🍕" },
             totalPaise: 36_500,
             count: 2,
           },
@@ -402,7 +402,7 @@ describe("GET /v1/summary", () => {
       debit: {
         total: "₹365",
         count: 2,
-        byCategory: [{ total: "₹365", category: { slug: "food" } }],
+        byCategory: [{ total: "₹365", category: { slug: "eating_out" } }],
       },
       credit: { total: "₹0" },
       moved: { totalPaise: 200_000, total: "₹2,000", count: 1 },
@@ -420,7 +420,7 @@ describe("GET /v1/summary", () => {
 describe("GET /v1/categories", () => {
   it("lists all, or one kind", async () => {
     const { app } = setup();
-    expect((await call(app, "GET", "/v1/categories")).json().categories).toHaveLength(5);
+    expect((await call(app, "GET", "/v1/categories")).json().categories).toHaveLength(6);
     const income = (await call(app, "GET", "/v1/categories?kind=income")).json().categories;
     expect(income.map((c: { slug: string }) => c.slug)).toEqual(["income", "salary"]);
     expect((await call(app, "GET", "/v1/categories?kind=other")).statusCode).toBe(400);
@@ -432,7 +432,7 @@ describe("GET /v1/categories", () => {
       (await call(app, "GET", `/v1/categories?direction=${direction}`))
         .json()
         .categories.map((c: { slug: string }) => c.slug);
-    expect(await slugs("debit")).toEqual(["food", "chai_snacks", "transfers"]);
+    expect(await slugs("debit")).toEqual(["eating_out", "bills", "electricity", "transfers"]);
     expect(await slugs("credit")).toEqual(["income", "salary", "transfers"]);
     expect((await call(app, "GET", "/v1/categories?direction=up")).statusCode).toBe(400);
   });

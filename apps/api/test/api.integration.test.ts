@@ -79,7 +79,7 @@ describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
         amount: "₹500",
         category: null,
         parts: [
-          { amount: "₹300", category: { slug: "food" }, label: "food" },
+          { amount: "₹300", category: { slug: "eating_out" }, label: "food" },
           { amount: "₹200", category: { slug: "personal_care" }, label: "makeup" },
         ],
       },
@@ -101,7 +101,7 @@ describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
     expect(chai.statusCode).toBe(201);
     expect(chai.json().transaction).toMatchObject({
       amount: "₹250",
-      category: { slug: "chai_snacks" },
+      category: { slug: "eating_out" },
     });
 
     // Telegram redelivers the same message: no second entry.
@@ -133,7 +133,7 @@ describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
     // An expense category on money coming in is refused.
     const food = (await app.inject({ method: "GET", url: "/v1/categories?kind=expense", headers }))
       .json()
-      .categories.find((c: { slug: string }) => c.slug === "food");
+      .categories.find((c: { slug: string }) => c.slug === "eating_out");
     const wrongKind = await app.inject({
       method: "PATCH",
       url: `/v1/transactions/${papa.transaction.id}`,
@@ -155,7 +155,7 @@ describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
     expect(today.debit).toMatchObject({ total: "₹250", count: 1 });
     expect(today.debit.byCategory).toEqual([
       {
-        category: expect.objectContaining({ slug: "food" }),
+        category: expect.objectContaining({ slug: "eating_out" }),
         totalPaise: 25_000,
         total: "₹250",
         count: 1,
@@ -211,7 +211,7 @@ describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
     // Same timestamp, so the order between the two rows falls back to their random ids.
     expect(lines).toContainEqual(
       expect.stringContaining(
-        "2026-12-13 14:00,250.00,debit,Chai & snacks,Food,upi,SBI savings,Ramesh,masala chai",
+        "2026-12-13 14:00,250.00,debit,Eating out / Ordered,,upi,SBI savings,Ramesh,masala chai",
       ),
     );
     expect(lines).toContainEqual(expect.stringContaining(",'=HYPERLINK chai,"));

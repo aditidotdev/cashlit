@@ -14,9 +14,17 @@ export const NOW = new Date("2026-12-13T08:30:00Z"); // Sunday 13 Dec 2026, 14:0
 export const TX_ID = "0b6c5a3e-6f1d-4c1e-9a43-1f2d3c4b5a69";
 
 export const CATEGORIES: CategoryRef[] = [
-  { id: 1, slug: "food", name: "Food", emoji: "🍽️", kind: "expense", parentId: null },
+  {
+    id: 1,
+    slug: "eating_out",
+    name: "Eating out / Ordered",
+    emoji: "🍕",
+    kind: "expense",
+    parentId: null,
+  },
+  { id: 4, slug: "bills", name: "Bills", emoji: "🧾", kind: "expense", parentId: null },
   { id: 13, slug: "income", name: "Income", emoji: "💰", kind: "income", parentId: null },
-  { id: 16, slug: "chai_snacks", name: "Chai & snacks", emoji: "🍵", kind: "expense", parentId: 1 },
+  { id: 16, slug: "electricity", name: "Electricity", emoji: "💡", kind: "expense", parentId: 4 },
   { id: 40, slug: "salary", name: "Salary", emoji: "💼", kind: "income", parentId: 13 },
   { id: 43, slug: "transfers", name: "Transfers", emoji: "🔄", kind: "transfer", parentId: null },
 ];
@@ -29,7 +37,7 @@ export function sampleView(over: Partial<TransactionView> = {}): TransactionView
     occurredAt: NOW,
     paymentMethod: "upi",
     account: { id: 1, slug: "sbi_savings", label: "SBI savings" },
-    category: CATEGORIES[2] as CategoryRef,
+    category: CATEGORIES[0] as CategoryRef,
     parts: [],
     payeeName: null,
     payeeFromBank: false,

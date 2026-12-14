@@ -59,7 +59,7 @@ describe.skipIf(!testDbUrl)("ledger repository (Postgres)", () => {
   describe("create", () => {
     it("stores a transaction and returns a decrypted, joined view", async () => {
       const { created, transaction: t } = await repo.create(
-        base({ categoryId: catId.chai_snacks, note: "masala chai", payeeName: "Tea Stall" }),
+        base({ categoryId: catId.eating_out, note: "masala chai", payeeName: "Tea Stall" }),
         "bot",
       );
       expect(created).toBe(true);
@@ -73,7 +73,11 @@ describe.skipIf(!testDbUrl)("ledger repository (Postgres)", () => {
         source: "manual",
         deletedAt: null,
       });
-      expect(t.category).toMatchObject({ slug: "chai_snacks", name: "Chai & snacks", emoji: "🍵" });
+      expect(t.category).toMatchObject({
+        slug: "eating_out",
+        name: "Eating out / Ordered",
+        emoji: "🍕",
+      });
       expect(t.account.slug).toBe("sbi_savings");
     });
 
@@ -211,7 +215,7 @@ describe.skipIf(!testDbUrl)("ledger repository (Postgres)", () => {
     });
 
     it("flipping in/out clears a category of the wrong kind", async () => {
-      const { transaction: t } = await repo.create(base({ categoryId: catId.chai_snacks }), "bot");
+      const { transaction: t } = await repo.create(base({ categoryId: catId.eating_out }), "bot");
       const flipped = await repo.update(t.id, { direction: "credit" }, "bot");
       expect(flipped).toMatchObject({ direction: "credit", category: null, status: "unconfirmed" });
     });
@@ -313,15 +317,19 @@ describe.skipIf(!testDbUrl)("ledger repository (Postgres)", () => {
         // today (13 Dec IST)
         {
           amountPaise: 2_500,
-          categoryId: catId.chai_snacks,
+          categoryId: catId.electricity,
           occurredAt: at("2026-12-13T03:00:00Z"),
         },
         {
           amountPaise: 34_000,
-          categoryId: catId.eating_out,
+          categoryId: catId.subscriptions,
           occurredAt: at("2026-12-13T07:00:00Z"),
         },
-        { amountPaise: 12_000, categoryId: catId.auto_cab, occurredAt: at("2026-12-12T18:30:00Z") }, // 00:00 IST, today
+        {
+          amountPaise: 12_000,
+          categoryId: catId.transport,
+          occurredAt: at("2026-12-12T18:30:00Z"),
+        }, // 00:00 IST, today
         { amountPaise: 45_000, occurredAt: at("2026-12-13T05:00:00Z") }, // uncategorised
         {
           amountPaise: 500_000,
@@ -330,20 +338,24 @@ describe.skipIf(!testDbUrl)("ledger repository (Postgres)", () => {
           occurredAt: at("2026-12-13T06:00:00Z"),
         },
         // yesterday 23:59 IST (12 Dec 18:29 UTC): this week, not today
-        { amountPaise: 9_000, categoryId: catId.groceries, occurredAt: at("2026-12-12T18:29:00Z") },
+        {
+          amountPaise: 9_000,
+          categoryId: catId.mobile_internet,
+          occurredAt: at("2026-12-12T18:29:00Z"),
+        },
         // Monday 7 Dec: this week
-        { amountPaise: 150_000, categoryId: catId.rent, occurredAt: at("2026-12-07T05:00:00Z") },
+        { amountPaise: 150_000, categoryId: catId.travel, occurredAt: at("2026-12-07T05:00:00Z") },
         // Sunday 6 Dec 23:00 IST: last week, this month
         { amountPaise: 7_000, categoryId: catId.medicines, occurredAt: at("2026-12-06T17:30:00Z") },
         // 30 Nov 23:59 IST: last month
-        { amountPaise: 99_900, categoryId: catId.clothes, occurredAt: at("2026-11-30T18:29:00Z") },
+        { amountPaise: 99_900, categoryId: catId.shopping, occurredAt: at("2026-11-30T18:29:00Z") },
       ];
       for (const r of rows) await repo.create(base(r), "bot");
       // An undone entry never counts.
       const undone = await repo.create(
         base({
           amountPaise: 1_000_000,
-          categoryId: catId.chai_snacks,
+          categoryId: catId.electricity,
           occurredAt: at("2026-12-13T04:00:00Z"),
         }),
         "bot",
@@ -361,7 +373,7 @@ describe.skipIf(!testDbUrl)("ledger repository (Postgres)", () => {
         s.debit.byCategory.map((l) => [l.category?.slug ?? null, l.totalPaise, l.count]),
       ).toEqual([
         [null, 45_000, 1],
-        ["food", 36_500, 2],
+        ["bills", 36_500, 2],
         ["transport", 12_000, 1],
       ]);
       expect(s.credit).toMatchObject({ totalPaise: 500_000, count: 1 });
@@ -372,7 +384,7 @@ describe.skipIf(!testDbUrl)("ledger repository (Postgres)", () => {
     it("week (Mon 7 – Sun 13 Dec) adds yesterday and Monday", async () => {
       const s = await summary("week");
       expect(s.debit.totalPaise).toBe(93_500 + 9_000 + 150_000);
-      expect(s.debit.byCategory.find((l) => l.category?.slug === "food")?.totalPaise).toBe(
+      expect(s.debit.byCategory.find((l) => l.category?.slug === "bills")?.totalPaise).toBe(
         36_500 + 9_000,
       );
     });

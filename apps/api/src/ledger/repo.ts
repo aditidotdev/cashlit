@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import type { PostgresJsQueryResultHKT } from "drizzle-orm/postgres-js";
-import { type AppConfig, accountForMethod, kindFits } from "../config";
+import { type AppConfig, accountForMethod, flattenCategories, kindFits } from "../config";
 import type { FieldCipher } from "../crypto";
 import type * as schema from "../db/schema";
 import {
@@ -245,6 +245,9 @@ function decodeCursor(cursor: string): { occurredAt: Date; id: string } {
 export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppConfig): LedgerRepo {
   const limits = config.ledger.limits;
   const methods = new Set(config.ledger.payment_methods);
+  const categoryOrder = new Map(
+    flattenCategories(config.categories).map((c, i): [string, number] => [c.slug, i]),
+  );
 
   // --- validation (the API validates too; this is the last line of defence) ---
 
@@ -803,7 +806,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
     },
 
     async listCategories() {
-      return db
+      const rows = await db
         .select({
           id: categories.id,
           slug: categories.slug,
@@ -815,6 +818,9 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
         .from(categories)
         .where(isNull(categories.archivedAt))
         .orderBy(sql`${categories.parentId} nulls first`, categories.id);
+      // Ids follow the order categories were first added, not the order in config.
+      const place = (slug: string) => categoryOrder.get(slug) ?? categoryOrder.size;
+      return rows.sort((a, b) => place(a.slug) - place(b.slug));
     },
 
     async summary(bounds) {

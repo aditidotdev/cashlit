@@ -75,8 +75,8 @@ describe("flattenCategories", () => {
     const firstChild = flat.findIndex((c) => c.parentSlug !== null);
     expect(flat.slice(0, firstChild).every((c) => c.parentSlug === null)).toBe(true);
     expect(flat.slice(firstChild).every((c) => c.parentSlug !== null)).toBe(true);
-    expect(flat.find((c) => c.slug === "chai_snacks")).toMatchObject({
-      parentSlug: "food",
+    expect(flat.find((c) => c.slug === "electricity")).toMatchObject({
+      parentSlug: "bills",
       kind: "expense",
     });
     expect(flat.find((c) => c.slug === "salary")).toMatchObject({
@@ -127,9 +127,12 @@ describe("ledger.yaml validation", () => {
 });
 
 describe("categories.yaml validation", () => {
+  const bills = (r: ReturnType<typeof raw>) =>
+    r.categories.find((c: { slug: string }) => c.slug === "bills");
+
   it("rejects duplicate slugs across levels", () => {
     const r = raw("categories.yaml");
-    r.categories[0].children.push({ slug: "salary", name: "Oops", emoji: "x" });
+    bills(r).children.push({ slug: "salary", name: "Oops", emoji: "x" });
     expect(() => parseCategories(r)).toThrow(/duplicate slug "salary"/);
   });
 
@@ -141,7 +144,7 @@ describe("categories.yaml validation", () => {
 
   it("rejects a third level of nesting", () => {
     const r = raw("categories.yaml");
-    r.categories[0].children[0].children = [{ slug: "deep", name: "Deep", emoji: "x" }];
+    bills(r).children[0].children = [{ slug: "deep", name: "Deep", emoji: "x" }];
     expect(() => parseCategories(r)).toThrow(/Invalid config categories.yaml/);
   });
 
@@ -150,12 +153,19 @@ describe("categories.yaml validation", () => {
     r.categories = r.categories.filter((c: { kind: string }) => c.kind === "expense");
     expect(() => parseCategories(r)).toThrow(/needs at least one income category/);
   });
+
+  it("moves entries only out of removed categories and into existing ones", () => {
+    const r = raw("categories.yaml");
+    r.moved = { travel: "bills", old_one: "nowhere" };
+    expect(() => parseCategories(r)).toThrow(/"travel" is still a category/);
+    expect(() => parseCategories(r)).toThrow(/unknown category "nowhere"/);
+  });
 });
 
 describe("quicklog.yaml validation", () => {
   it("rejects upper-case or multi-word entries", () => {
     const r = raw("quicklog.yaml");
-    r.category_keywords.chai_snacks.push("Masala Chai");
+    r.category_keywords.eating_out.push("Masala Chai");
     expect(() => parseQuicklog(r)).toThrow(/must be one lower-case word/);
   });
 
@@ -167,7 +177,7 @@ describe("quicklog.yaml validation", () => {
 
   it("rejects a word that is both a payment method and a category keyword", () => {
     const r = raw("quicklog.yaml");
-    r.category_keywords.chai_snacks.push("cash");
+    r.category_keywords.eating_out.push("cash");
     expect(() => parseQuicklog(r)).toThrow(/word "cash" is also in payment_methods/);
   });
 

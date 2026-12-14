@@ -1,7 +1,7 @@
-import { and, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { type AppConfig, flattenCategories } from "../config";
 import type { Db } from "../db/client";
-import { accounts, categories } from "../db/schema";
+import { accounts, auditLog, categories, transactionParts, transactions } from "../db/schema";
 
 export interface SyncCounts {
   inserted: number;
@@ -12,6 +12,8 @@ export interface SyncCounts {
 export interface SyncResult {
   categories: SyncCounts;
   accounts: SyncCounts;
+  /** Entries moved from a removed category to its replacement. */
+  movedEntries: number;
 }
 
 /** `xmax = 0` is true for a freshly inserted row and false for an updated one (Postgres). */
@@ -22,11 +24,95 @@ function tally(rows: { inserted: boolean }[]): Pick<SyncCounts, "inserted" | "up
   return { inserted, updated: rows.length - inserted };
 }
 
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/**
+ * Moves entries, and parts of split ones, out of removed categories (D-038).
+ * Undone entries move too, so restoring one can't bring an old category back.
+ * Every moved entry gets an audit row. Does nothing once all are moved.
+ */
+async function moveEntries(tx: Tx, moved: Record<string, string>): Promise<number> {
+  const pairs = Object.entries(moved);
+  if (pairs.length === 0) return 0;
+  const rows = await tx
+    .select({ id: categories.id, slug: categories.slug, kind: categories.kind })
+    .from(categories)
+    .where(inArray(categories.slug, pairs.flat()));
+  const bySlug = new Map(rows.map((r) => [r.slug, r]));
+
+  const newIds = new Map<number, number>();
+  for (const [fromSlug, toSlug] of pairs) {
+    const from = bySlug.get(fromSlug);
+    if (!from) continue; // never existed in this database
+    const to = bySlug.get(toSlug);
+    if (!to) throw new Error(`category "${toSlug}" was not synced`);
+    // Another kind would change what counts as spent or received.
+    if (from.kind !== to.kind) {
+      throw new Error(`can't move "${fromSlug}" to "${toSlug}": ${from.kind} is not ${to.kind}`);
+    }
+    newIds.set(from.id, to.id);
+  }
+  if (newIds.size === 0) return 0;
+  const oldIds = [...newIds.keys()];
+
+  const whole = await tx
+    .select({ id: transactions.id })
+    .from(transactions)
+    .where(inArray(transactions.categoryId, oldIds));
+  const split = await tx
+    .selectDistinct({ id: transactionParts.transactionId })
+    .from(transactionParts)
+    .where(and(inArray(transactionParts.categoryId, oldIds), isNull(transactionParts.deletedAt)));
+  const ids = [...new Set([...whole, ...split].map((r) => r.id))];
+
+  for (const id of ids) {
+    const activeParts = () =>
+      tx
+        .select()
+        .from(transactionParts)
+        .where(and(eq(transactionParts.transactionId, id), isNull(transactionParts.deletedAt)))
+        .orderBy(asc(transactionParts.position));
+    const [before] = await tx
+      .select()
+      .from(transactions)
+      .where(eq(transactions.id, id))
+      .for("update");
+    if (!before) throw new Error("an entry vanished while it was being moved");
+    const partsBefore = await activeParts();
+    for (const part of partsBefore) {
+      const categoryId = part.categoryId === null ? undefined : newIds.get(part.categoryId);
+      if (categoryId === undefined) continue;
+      await tx
+        .update(transactionParts)
+        .set({ categoryId, updatedAt: sql`now()` })
+        .where(eq(transactionParts.id, part.id));
+    }
+    const categoryId =
+      before.categoryId === null ? null : (newIds.get(before.categoryId) ?? before.categoryId);
+    const [after] = await tx
+      .update(transactions)
+      .set({ categoryId, updatedAt: sql`now()` })
+      .where(eq(transactions.id, id))
+      .returning();
+    const isSplit = partsBefore.length > 0;
+    await tx.insert(auditLog).values({
+      entityType: "transaction",
+      entityId: id,
+      action: "update",
+      actor: "system",
+      before: isSplit ? { ...before, parts: partsBefore } : before,
+      after: isSplit ? { ...after, parts: await activeParts() } : after,
+    });
+  }
+  return ids.length;
+}
+
 /**
  * Makes the categories and accounts tables match config/. Runs in one
  * transaction at API start-up. Rows are matched by slug; unchanged rows are not
  * touched; slugs gone from config are archived (never deleted) and come back
- * if they reappear. Safe to run any number of times.
+ * if they reappear. Entries in a removed category move to the one config names
+ * for it. Safe to run any number of times.
  */
 export async function syncReferenceData(db: Db, config: AppConfig): Promise<SyncResult> {
   const flat = flattenCategories(config.categories);
@@ -102,6 +188,8 @@ export async function syncReferenceData(db: Db, config: AppConfig): Promise<Sync
       )
       .returning({ id: categories.id });
 
+    const movedEntries = await moveEntries(tx, config.categories.moved);
+
     const accountRows = await tx
       .insert(accounts)
       .values(config.ledger.accounts.map((a) => ({ slug: a.slug, label: a.label, type: a.type })))
@@ -135,6 +223,7 @@ export async function syncReferenceData(db: Db, config: AppConfig): Promise<Sync
     return {
       categories: { ...tally([...parentRows, ...childRows]), archived: archivedCategories.length },
       accounts: { ...tally(accountRows), archived: archivedAccounts.length },
+      movedEntries,
     };
   });
 }
