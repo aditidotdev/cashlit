@@ -6,10 +6,12 @@ import type {
   Reconciliation,
   ReviewAnswer,
   ReviewCard,
+  ScreenshotNews,
   SourceStatus,
   Summary,
   Transaction,
   Unparseable,
+  UnreadScreenshot,
 } from "./api-client";
 import type { EditField } from "./callback-data";
 
@@ -19,7 +21,7 @@ import type { EditField } from "./callback-data";
  *
  * Privacy: Telegram keeps chat history on its servers. A confirmation echoes
  * only what the user typed here; summaries carry totals only. Payees and notes
- * from the bank never reach this file: the API client drops them.
+ * from the bank or a screenshot never reach this file: the API client drops them.
  */
 
 const IST = "Asia/Kolkata";
@@ -94,6 +96,9 @@ function details(t: Transaction, now: Date): string[] {
   const when = (fromStatement ? dayLabel : whenLabel)(t.occurredAt, now);
   const lines = [money, ...filed, `${methodLabel(t.paymentMethod)} · ${when}`];
   if (fromStatement) lines.push("🏦 From your statement (payee and note aren't shown in chat)");
+  if (t.source === "screenshot") {
+    lines.push("📸 From your screenshot (payee and note aren't shown in chat)");
+  }
   if (t.note) lines.push(`📝 ${t.note}`);
   return lines;
 }
@@ -369,6 +374,13 @@ export const DELETE_ALL_EXPIRED = "That confirmation expired. Send /delete_all a
 
 export function reviewText(remaining: number, card: ReviewCard, now: Date = new Date()): string {
   const lines = [`🔎 ${remaining} to review`, ""];
+  if (card.type === "unread_screenshot") {
+    lines.push(
+      `A screenshot you shared ${whenLabel(card.sharedAt, now)} couldn't be added.`,
+      ...unreadLines(card, now),
+    );
+    return lines.join("\n");
+  }
   const entry = details(card.transaction, now);
   switch (card.type) {
     case "confirm_match": {
@@ -398,6 +410,45 @@ export const reviewDoneText = (skippedSome: boolean): string =>
     ? "✅ That was the last one. Anything you skipped comes back with /review."
     : "✅ Nothing to review.";
 
+const UNREAD_REASON: Record<string, string> = {
+  no_amount: "I couldn't find the amount.",
+  no_reference: "I couldn't find the UPI transaction ID.",
+  no_direction: "I couldn't tell whether you paid or received it.",
+  no_date: "I couldn't find a date I can use.",
+  unclear: "Some of the numbers weren't clear enough to be sure.",
+  not_completed: "It doesn't say the payment was completed.",
+};
+
+/** Why a screenshot wasn't added, what could be read, and what to do. */
+function unreadLines({ reason, amount, occurredAt }: UnreadScreenshot, now: Date): string[] {
+  const read = [amount, occurredAt === null ? null : whenLabel(occurredAt, now)].filter(Boolean);
+  return [
+    UNREAD_REASON[reason] ?? "I couldn't read a Google Pay payment in it.",
+    ...(read.length > 0 ? [`What I could read: ${read.join(" · ")}`] : []),
+    "",
+    "Nothing was saved. Share a full screenshot of the payment's details, or type it, e.g. 250 chai.",
+  ];
+}
+
+export const SCREENSHOT_DISMISSED = "🗑️ Dismissed. Nothing was saved from that screenshot.";
+
+/** The bot's answer to a screenshot shared from the phone. */
+export function screenshotText(news: ScreenshotNews, now: Date = new Date()): string {
+  switch (news.kind) {
+    case "screenshot_saved": {
+      const t = news.transaction;
+      const text = transactionText(t, now);
+      return news.typedToo && !t.deleted
+        ? `${text}\n\n⚠️ You also typed an entry of ${t.amount} for that day. If it's the same payment, tap Undo here.`
+        : text;
+    }
+    case "screenshot_known":
+      return `📸 That payment is already in your ledger:\n\n${transactionText(news.transaction, now)}`;
+    case "screenshot_unread":
+      return ["📸 I couldn't add that screenshot.", ...unreadLines(news, now)].join("\n");
+  }
+}
+
 const ANSWERED: Record<ReviewAnswer, string> = {
   same: "Same payment: counted once.",
   separate: "Two separate payments: both are counted. This is the one you logged:",
@@ -424,7 +475,8 @@ export const REVIEW_NEXT_FAILED =
 const SOURCE_LABELS: Record<string, string> = {
   sms: "SMS",
   email: "Email",
-  notification: "Google Pay",
+  notification: "Google Pay notifications",
+  screenshot: "Google Pay screenshots",
 };
 
 export function statusText(

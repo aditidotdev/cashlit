@@ -40,7 +40,9 @@ export type ReviewAction =
   | { type: "reviewCategory"; txId: string; categoryId: number }
   | { type: "reviewParent"; txId: string; parentId: number }
   | { type: "reviewBack"; txId: string }
-  | { type: "reviewSkip"; txId: string };
+  | { type: "reviewSkip"; txId: string }
+  /** An unreadable screenshot is dealt with. */
+  | { type: "reviewDismiss"; issueId: string };
 
 export type Action = TxAction | BulkAction | ReviewAction;
 
@@ -125,6 +127,9 @@ export function encode(action: Action): string {
     case "reviewSkip":
       data = `rk:${action.txId}`;
       break;
+    case "reviewDismiss":
+      data = `rd:${action.issueId}`;
+      break;
   }
   if (Buffer.byteLength(data, "utf8") > MAX_BYTES) throw new Error("callback data over 64 bytes");
   return data;
@@ -197,6 +202,7 @@ const patterns: [RegExp, (m: RegExpExecArray) => Action][] = [
     (m) => ({ type: "reviewParent", txId: m[1] as string, parentId: Number(m[2]) }),
   ],
   [new RegExp(`^rb:(${UUID})$`), (m) => ({ type: "reviewBack", txId: m[1] as string })],
+  [new RegExp(`^rd:(${UUID})$`), (m) => ({ type: "reviewDismiss", issueId: m[1] as string })],
   [new RegExp(`^rk:(${UUID})$`), (m) => ({ type: "reviewSkip", txId: m[1] as string })],
 ];
 

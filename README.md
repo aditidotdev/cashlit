@@ -2,7 +2,7 @@
 
 A self-hosted, single-user personal finance agent used through Telegram. It tracks spending, plans investments around goals and sends reminders. It is read-only: it never logs into a bank or moves money.
 
-**Status:** Stage 1 (core ledger and manual entry) complete. In progress: Stage 2A, statement import and reconciliation.
+**Status:** Stage 1 (core ledger and manual entry) complete. In progress: Stage 2A, statement import and reconciliation, and Stage 2B, Google Pay screenshots.
 
 ## Layout
 
@@ -18,7 +18,7 @@ A self-hosted, single-user personal finance agent used through Telegram. It trac
 
 ## Run it
 
-Needs Node 24 (`nvm use`), Docker, and [uv](https://docs.astral.sh/uv/) for the Python service.
+Needs Node 24 (`nvm use`), Docker, and [uv](https://docs.astral.sh/uv/) for the Python service. Reading screenshots also needs Tesseract: `sudo apt install tesseract-ocr`.
 
 ```bash
 cp .env.example .env          # fill in the values (see comments in the file)
@@ -31,14 +31,15 @@ npm run dev                   # API + bot (long polling)
 
 Then send `/start` to your bot.
 
-| Command                            | What                                                                                                   |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `npm test`                         | TypeScript tests (Vitest). Postgres integration tests run when `TEST_DATABASE_URL` is set (see below). |
-| `npm run test:py`                  | Python tests (pytest via uv)                                                                           |
-| `npm run lint` / `npm run format`  | Biome check / fix                                                                                      |
-| `npm run typecheck`                | TypeScript type check                                                                                  |
-| `npm run statement:import -- FILE` | Import a bank statement (see below)                                                                    |
-| `npm run db:generate`              | Create a SQL migration from schema changes                                                             |
+| Command                              | What                                                                                                   |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `npm test`                           | TypeScript tests (Vitest). Postgres integration tests run when `TEST_DATABASE_URL` is set (see below). |
+| `npm run test:py`                    | Python tests (pytest via uv)                                                                           |
+| `npm run lint` / `npm run format`    | Biome check / fix                                                                                      |
+| `npm run typecheck`                  | TypeScript type check                                                                                  |
+| `npm run statement:import -- FILE`   | Import a bank statement (see below)                                                                    |
+| `npm run screenshot:inspect -- FILE` | Show how a Google Pay screenshot is read, with everything personal masked                              |
+| `npm run db:generate`                | Create a SQL migration from schema changes                                                             |
 
 **Statement layout.** `npm run statement:inspect -- <file>` prints the layout of a bank statement (Excel, CSV or PDF) with names, numbers and amounts masked. `npm run statement:check -- <file>` reads a whole SBI `.xlsx` statement and reports counts only; it saves nothing. Keep statements in `data/inbox/` (git-ignored) and delete them when done.
 
@@ -47,6 +48,26 @@ Then send `/start` to your bot.
 **One payment, several categories.** `500 blinkit 300 food 200 makeup` saves one ₹500 payment with two parts; `rest` takes what is left (`500 blinkit 300 food rest makeup`). It matches the bank's single ₹500 line. A payment that came from the statement can be split with ✏️ Edit → ✂️ Split.
 
 **Statement import.** With the API running, `npm run statement:import -- data/inbox/FILE.xlsx` shows what would be matched and added, asks, imports, and deletes the file (`--keep` leaves it). Importing the same or an overlapping file again adds nothing twice. Import weekly, fortnightly or monthly, as long as the files together leave no days out. Then send `/review` in Telegram to answer what the statement left open, and `/status` to see how far your statements reach. Payees from the bank are not shown in the chat; find them in the import preview or with `npm run export:local`. The bot reminds you once when your last statement is 15 days old, never between midnight and 9 am; change both in `config/ingestion.yaml`.
+
+**Google Pay screenshots.** Share a payment's screenshot from the phone, and it is added to the ledger; the bot sends the entry with its usual buttons. The image goes straight to your machine over Tailscale, is read there with Tesseract, and is never saved. Sharing the same payment twice adds it once. A screenshot that can't be read with certainty is not added: the bot says why, and it waits in `/review`. Set it up once:
+
+1. Put a token in `.env` as `INGEST_TOKEN` (`openssl rand -hex 32`), run `npm run db:migrate` and restart `npm run dev`.
+2. Let your own Tailscale devices reach this one path. The API itself stays on 127.0.0.1. Use `serve`, never `funnel`: that one is public.
+
+   ```bash
+   tailscale serve --bg --http=80 --set-path=/v1/ingest/screenshot \
+     http://127.0.0.1:3000/v1/ingest/screenshot
+   tailscale serve status      # shows the address; `tailscale serve reset` turns it off
+   ```
+
+3. On the phone, in the [HTTP Shortcuts](https://http-shortcuts.rmy.ch/) app, create a shortcut:
+   - Method `POST`, URL `http://<laptop>.<tailnet>.ts.net/v1/ingest/screenshot` (the name, not the 100.x address)
+   - Header `Authorization` with the value `Bearer <your INGEST_TOKEN>`
+   - Request body: a file, taken from what is shared. If the app asks for a content type, use `image/png` or `image/jpeg`, whichever your screenshots are
+   - Make it available in Android's share menu
+4. From the phone, check that `http://<laptop>.<tailnet>.ts.net/v1/status` is refused.
+
+Share the screen that shows the UPI transaction ID. If screenshots are refused, `npm run screenshot:inspect -- FILE` shows what was recognised without showing names or numbers; the patterns are in `config/screenshot.yaml`. Keep test images in `data/` (git-ignored) and delete them when done.
 
 **Test database.** Integration tests never touch the real ledger. They use `cashlit_test`, and refuse to run against a database whose name doesn't end in `_test`. Create it once, then set `TEST_DATABASE_URL` in `.env`:
 
@@ -58,4 +79,4 @@ Logs are JSON. For readable output: `npm run dev:api | npx pino-pretty`.
 
 ## Security
 
-See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). In short: nothing listens on a public interface, the bot answers only its owner, secrets live only in `.env`, and logs are redacted.
+See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). In short: nothing listens on a public interface, the phone can reach one route with its own token, the bot answers only its owner, secrets live only in `.env`, and logs are redacted.

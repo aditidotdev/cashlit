@@ -106,6 +106,18 @@ export function registerReconcileRoutes(
     const { after } = parse(nextQuery, req.query, "after");
     const { remaining, card } = await queries.nextReview(after);
     if (!card) return { remaining, card };
+    if (card.type === "unread_screenshot") {
+      const { amountPaise, sharedAt, occurredAt, ...rest } = card;
+      return {
+        remaining,
+        card: {
+          ...rest,
+          sharedAt: sharedAt.toISOString(),
+          amount: amountPaise === null ? null : formatPaise(amountPaise),
+          occurredAt: occurredAt?.toISOString() ?? null,
+        },
+      };
+    }
     const transaction = transactionDto(card.transaction);
     return {
       remaining,

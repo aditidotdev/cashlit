@@ -6,6 +6,7 @@ import { isAllowedBindHost } from "../src/env";
 import type { StatusRepo } from "../src/status";
 import {
   fakeExportDeps,
+  fakeIngestDeps,
   fakeLedgerDeps,
   fakeNotificationDeps,
   fakeReconcileDeps,
@@ -26,6 +27,7 @@ function app(repo: StatusRepo) {
     exports: fakeExportDeps(),
     reconcile: fakeReconcileDeps(),
     notifications: fakeNotificationDeps(),
+    ingest: fakeIngestDeps(),
   });
 }
 

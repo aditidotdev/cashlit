@@ -15,6 +15,7 @@ import {
   REVIEW_NEXT_FAILED,
   reviewDoneText,
   reviewText,
+  SCREENSHOT_DISMISSED,
   TOAST,
 } from "../messages";
 import { editInPlace, type HandlerDeps, showTransaction } from "./shared";
@@ -119,6 +120,14 @@ export async function handleReviewAction(
         await ctx.editMessageReplyMarkup({
           reply_markup: childCategoryKeyboard(action.txId, parent, categories, "review"),
         });
+        return undefined;
+      }
+
+      case "reviewDismiss": {
+        const { changed } = await api.dismissIssue(action.issueId);
+        await editInPlace(ctx, SCREENSHOT_DISMISSED);
+        if (!changed) return TOAST.alreadyAnswered;
+        await moveOn(ctx, deps);
         return undefined;
       }
 

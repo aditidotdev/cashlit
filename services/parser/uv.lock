@@ -14,6 +14,7 @@ source = { editable = "." }
 dependencies = [
     { name = "msoffcrypto-tool" },
     { name = "openpyxl" },
+    { name = "pillow" },
     { name = "pyyaml" },
 ]
 
@@ -31,6 +32,7 @@ inspect = [
 requires-dist = [
     { name = "msoffcrypto-tool", specifier = ">=6.1.1" },
     { name = "openpyxl", specifier = ">=3.1.5" },
+    { name = "pillow", specifier = ">=11" },
     { name = "pyyaml", specifier = ">=6.0" },
 ]
 

@@ -47,7 +47,8 @@ try {
       stopNotifier = startNotifier({
         api,
         // In a private chat the chat ID is the user's ID.
-        send: (text) => bot.api.sendMessage(env.ALLOWED_TELEGRAM_USER_ID, text),
+        send: (text, keyboard) =>
+          bot.api.sendMessage(env.ALLOWED_TELEGRAM_USER_ID, text, { reply_markup: keyboard }),
         logger,
       });
     },

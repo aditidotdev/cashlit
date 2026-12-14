@@ -9,6 +9,7 @@ import { bankAccount } from "./helpers/bank-file";
 import {
   emptyReport,
   fakeExportDeps,
+  fakeIngestDeps,
   fakeLedgerDeps,
   fakeNotificationDeps,
   fakeReconcileDeps,
@@ -41,6 +42,7 @@ function setup() {
     exports: fakeExportDeps(),
     reconcile,
     notifications: fakeNotificationDeps(),
+    ingest: fakeIngestDeps(),
   });
   return { app, logs, ...reconcile };
 }

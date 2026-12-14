@@ -5,6 +5,7 @@ import { buildApp } from "../src/app";
 import { LedgerError } from "../src/ledger/repo";
 import {
   fakeExportDeps,
+  fakeIngestDeps,
   fakeLedgerDeps,
   fakeNotificationDeps,
   fakeReconcileDeps,
@@ -36,6 +37,7 @@ function setup(repo = fakeRepo()) {
     exports: fakeExportDeps(),
     reconcile: fakeReconcileDeps(),
     notifications: fakeNotificationDeps(),
+    ingest: fakeIngestDeps(),
   });
   return { app, repo, logs };
 }

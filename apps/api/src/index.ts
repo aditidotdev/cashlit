@@ -4,6 +4,8 @@ import { loadAppConfig } from "./config";
 import { createCipher } from "./crypto";
 import { createDb } from "./db/client";
 import { loadApiEnv } from "./env";
+import { oneAtATime, runScreenshotParser } from "./ingest/parser";
+import { createScreenshotIngest } from "./ingest/screenshot";
 import { createQuickLogParser } from "./ledger/quicklog";
 import { createLedgerRepo } from "./ledger/repo";
 import { syncReferenceData } from "./ledger/sync";
@@ -34,6 +36,13 @@ const mailer = createGmailMailer(env.SMTP_USER, env.SMTP_APP_PASSWORD);
 if (!mailer)
   logger.warn({ event: "smtp_not_configured" }, "/export is off until SMTP is set in .env");
 
+const screenshotsOn = config.ingestion.sources.screenshot.enabled && env.INGEST_TOKEN !== undefined;
+if (!screenshotsOn)
+  logger.warn(
+    { event: "screenshots_off" },
+    "screenshots are off until INGEST_TOKEN is set in .env",
+  );
+
 const app = buildApp({
   logger,
   internalToken: env.API_INTERNAL_TOKEN,
@@ -49,6 +58,15 @@ const app = buildApp({
     queries: createReconcileQueries(db, cipher, config),
   },
   notifications: { notifier: createNotifier(db, cipher, config) },
+  ingest: {
+    token: screenshotsOn ? env.INGEST_TOKEN : undefined,
+    screenshots: createScreenshotIngest(
+      db,
+      cipher,
+      config,
+      oneAtATime((image) => runScreenshotParser(image)),
+    ),
+  },
 });
 
 async function shutdown(signal: string) {

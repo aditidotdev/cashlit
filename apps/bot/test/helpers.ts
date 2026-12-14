@@ -123,6 +123,8 @@ export function fakeApi(over: Partial<ApiClient> = {}) {
     })),
     getSources: vi.fn<ApiClient["getSources"]>(async () => []),
     getDueNotifications: vi.fn<ApiClient["getDueNotifications"]>(async () => []),
+    getScreenshotNews: vi.fn<ApiClient["getScreenshotNews"]>(async () => []),
+    dismissIssue: vi.fn<ApiClient["dismissIssue"]>(async () => ({ changed: true })),
     markNotificationSent: vi.fn<ApiClient["markNotificationSent"]>(async () => {}),
     ...(spied as Record<string, never>),
   };

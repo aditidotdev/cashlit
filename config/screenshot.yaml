@@ -1,0 +1,47 @@
+# How a Google Pay payment screenshot is read.
+# Loaded by services/parser/src/cashlit_parser/screenshot/config.py (DECISIONS.md D-041).
+#
+# Patterns are matched against one line of OCR text, ignoring case. OCR turns
+# icons into stray characters, so a line may start with up to 3 of them ({junk}).
+
+image:
+  max_bytes: 5242880 # 5 MB, the same limit as the API
+  max_pixels: 25000000
+  # Screens are scaled to this width: Tesseract reads text about 40 px high best.
+  work_width: 1440
+
+ocr:
+  timeout_seconds: 8 # per Tesseract run
+  # Words Tesseract is less sure of than this (0 to 100) don't reach the payee or note.
+  min_confidence: 50
+
+# The heading above the amount says which way the money went.
+# "To:" and "From:" with a colon are in the details below, on every screenshot.
+# "Pay <biller>" is the heading of a bill payment; "Pay again" is a button.
+direction:
+  debit: "^(?:paid to|to|pay(?!\\s+(?:again|later)\\b))\\s+(?P<name>[^:]+)$"
+  credit: "^(?:received from|from)\\s+(?P<name>[^:]+)$"
+
+# The payment went through only if one of these lines is there, and no `failed` line is.
+status:
+  done: "^{junk}(?:completed|payment successful|paid|received)$"
+  failed: "^{junk}(?:payment\\s+)?(?:failed|pending|processing|declined|cancelled|expired|refunded|in progress)\\b"
+
+# A bill with a fee also lists the total, which must be the amount shown at the top.
+total: "^{junk}total(?:\\s+amount)?\\b"
+
+reference:
+  label: "^{junk}upi\\s*(?:transaction|txn|ref(?:erence)?)\\s*(?:[i1l|]d|no\\.?|number)?\\s*:?\\s*(?P<rest>.*)$"
+  digits: 12
+
+# Named groups: day, month (3 letters or more), year, hour, minute, half (am/pm).
+dates:
+  - "(?P<day>[0-9]{1,2})\\s+(?P<month>[a-z]{3,9})\\.?,?\\s+(?P<year>20[0-9]{2}),?\\s+(?:at\\s+)?(?P<hour>[0-9]{1,2})[:.](?P<minute>[0-9]{2})\\s*(?P<half>[ap])\\.?m"
+  - "(?P<month>[a-z]{3,9})\\.?\\s+(?P<day>[0-9]{1,2}),?\\s+(?P<year>20[0-9]{2}),?\\s+(?:at\\s+)?(?P<hour>[0-9]{1,2})[:.](?P<minute>[0-9]{2})\\s*(?P<half>[ap])\\.?m"
+
+# Lines between the amount and the status that are not the note.
+not_a_note: "^{junk}(?:banking name|pay again|split (?:this )?expense|share|message|view details)\\b|@|[0-9]{9,}"
+
+limits: # the same as config/ledger.yaml
+  max_payee_chars: 60
+  max_note_chars: 200

@@ -2,7 +2,7 @@ import { Writable } from "node:stream";
 import { createLogger } from "@cashlit/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type DueNotification } from "../src/api-client";
-import { createNotificationCheck, startNotifier } from "../src/notifier";
+import { createReminderCheck, startNotifier } from "../src/notifier";
 import { fakeApi } from "./helpers";
 
 const reminder: DueNotification = {
@@ -18,7 +18,7 @@ const logger = createLogger("test", {
 
 function setup(api = fakeApi({ getDueNotifications: async () => [reminder] })) {
   const send = vi.fn(async (_text: string): Promise<unknown> => undefined);
-  return { api, send, check: createNotificationCheck({ api, send, logger }) };
+  return { api, send, check: createReminderCheck({ api, send, logger }) };
 }
 
 describe("reminders", () => {
@@ -32,6 +32,7 @@ describe("reminders", () => {
           "Download one from SBI that starts on 29 Nov or earlier, and import it on the laptop:",
           "npm run statement:import -- data/inbox/FILE.xlsx",
         ].join("\n"),
+        undefined,
       ],
     ]);
     expect(api.markNotificationSent).toHaveBeenCalledWith(7);
@@ -81,9 +82,10 @@ describe("the timer", () => {
   it("checks at the start, then regularly, until stopped", async () => {
     vi.useFakeTimers();
     const { api, send } = setup(fakeApi());
-    const stop = startNotifier({ api, send, logger }, 1000);
+    const stop = startNotifier({ api, send, logger }, { reminders: 1000, screenshots: 100 });
     await vi.advanceTimersByTimeAsync(2500);
     expect(api.getDueNotifications).toHaveBeenCalledTimes(3);
+    expect(api.getScreenshotNews).toHaveBeenCalledTimes(26);
     stop();
     await vi.advanceTimersByTimeAsync(5000);
     expect(api.getDueNotifications).toHaveBeenCalledTimes(3);

@@ -331,7 +331,7 @@ describe("/status", () => {
         "• 1 in the statement, but undone here",
         "",
         "🔎 4 to review: /review",
-        "Not set up: SMS, Email, Google Pay",
+        "Not set up: SMS, Email, Google Pay notifications",
       ].join("\n"),
     );
   });

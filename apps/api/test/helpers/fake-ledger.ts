@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import { loadAppConfig } from "../../src/config";
+import type { ScreenshotIngest } from "../../src/ingest/screenshot";
 import { createQuickLogParser } from "../../src/ledger/quicklog";
 import type { CategoryRef, LedgerRepo, Summary, TransactionView } from "../../src/ledger/repo";
 import type { Mailer } from "../../src/mailer";
@@ -141,7 +142,19 @@ export function fakeReconcileDeps() {
 export function fakeNotificationDeps() {
   const notifier = {
     due: vi.fn<Notifier["due"]>(async () => []),
+    instant: vi.fn<Notifier["instant"]>(async () => []),
     markSent: vi.fn<Notifier["markSent"]>(async () => {}),
   } satisfies Notifier;
   return { notifier };
+}
+
+export const INGEST_TOKEN = "i".repeat(64);
+
+/** The phone's route is on, and every screenshot is saved. */
+export function fakeIngestDeps() {
+  const screenshots = {
+    ingest: vi.fn<ScreenshotIngest["ingest"]>(async () => ({ result: "saved" })),
+    dismiss: vi.fn<ScreenshotIngest["dismiss"]>(async () => ({ changed: true })),
+  } satisfies ScreenshotIngest;
+  return { token: INGEST_TOKEN as string | undefined, screenshots };
 }

@@ -96,6 +96,7 @@ export const sourceEnum = pgEnum("txn_source", [
   "notification",
   "statement",
   "manual",
+  "screenshot",
 ]);
 export const statusEnum = pgEnum("txn_status", ["confirmed", "unconfirmed"]);
 
@@ -361,9 +362,46 @@ export const reviewItems = pgTable(
   ],
 );
 
+/** dismissed: the owner has dealt with it. retried: the same image was read later. */
+export const ISSUE_RESOLUTIONS = ["dismissed", "retried"] as const;
+
+/**
+ * Something that arrived but couldn't be read safely, so no entry was made from
+ * it (D-041). Only the fields that were read are kept, never the image or its text.
+ */
+export const ingestionIssues = pgTable(
+  "ingestion_issues",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    source: sourceEnum("source").notNull(),
+    /** A fixed code such as "no_reference". */
+    reason: text("reason").notNull(),
+    /** Keyed hash of the image, to recognise the same one again. */
+    contentKey: text("content_key").notNull(),
+    /** The fields that could be read, as encrypted JSON. */
+    fieldsEnc: text("fields_enc").notNull(),
+    resolution: text("resolution"),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "ingestion_issues_resolution_check",
+      sql`${t.resolution} is null or ${inList(t.resolution, ISSUE_RESOLUTIONS)}`,
+    ),
+    check(
+      "ingestion_issues_resolved_together",
+      sql`(${t.resolution} is null) = (${t.resolvedAt} is null)`,
+    ),
+    uniqueIndex("ingestion_issues_open_content_idx")
+      .on(t.contentKey)
+      .where(sql`${t.resolvedAt} is null`),
+  ],
+);
+
 /**
  * Messages the bot should send on its own. The unique dedupe_key is what stops
- * the same reminder going out twice. Payload: dates and counts only.
+ * the same reminder going out twice. Payload: ids, dates and counts only.
  */
 export const notifications = pgTable("notifications", {
   id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),

@@ -371,7 +371,10 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     return { copy, details };
   }
 
-  /** Hand-logged entries without a bank line, except those the owner said are separate or fine. */
+  /**
+   * Entries the owner typed or shared as a screenshot, without a bank line, except
+   * those they said are separate or fine.
+   */
   async function rematchable(account: number, covered: readonly Coverage[]) {
     const [from] = covered.map((c) => c.periodStart).sort();
     const to = coveredUpTo(covered);
@@ -382,7 +385,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
         shiftDay(from, -rules.auto_match_days),
         shiftDay(to, rules.auto_match_days),
       )
-    ).filter((e) => e.source === "manual");
+    ).filter((e) => e.source !== "statement");
     if (entries.length === 0) return [];
     const settled = await tx
       .select({ id: reviewItems.transactionId })

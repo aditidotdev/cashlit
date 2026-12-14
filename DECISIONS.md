@@ -340,3 +340,39 @@ The check never waits for a running import, and if it fails the saved change sta
 **Decision:** The quick-log parser (D-021) also matches the category names in `config/categories.yaml`, in any case, split at `/`, `&` and `,`. A typed name wins over a keyword, and a sub-category over its own parent. Dates are found before the amount, by `apps/api/src/ledger/dates.ts`: numeric dates, month names, weekdays and "2 days ago". Edit → Date uses the same code. A future date is refused.
 **Why:** "200 transport" had no category, because only keywords were matched. "250 chai 10/12" was saved as today, which is worse than an error: the entry looks right and is then compared with the wrong days of the bank statement. Reading names from the category file means there is no second list to forget. Finding the date first keeps the 10 in "10 dec" from being a second amount.
 **Trade-off:** Some text means two things, and the parser picks one: "10.12" in a message stays an amount, "1/2 kg" stays a quantity, "sun" is a day only after "on" or "last", and "other" always means the category Other. The reply shows the category and date, with Edit below it.
+
+## D-040 · Google Pay screenshots instead of SMS, for now (Stage 2, amends D-026 and D-027)
+
+**Decision:** Stage 2B is now screenshot ingestion. After paying, the owner shares Google Pay's payment screen to the server, which reads it and adds the payment. `screenshot` is a new transaction source. The forwarder and the SMS, notification and email parsers move to Stage 2C, on hold until bank alerts arrive.
+**Why:** SBI sends no SMS or email alerts for this account, and Google Pay notifies credits only, so there is nothing to forward. The screenshot has what an SMS would have had (amount, time, payee, UPI transaction ID) plus the note typed in Google Pay ("chai"), which will help Stage 3 pick a category. The UPI transaction ID is the bank's reference number, so the statement line links to the entry without guessing.
+**Trade-off:** It takes a tap per payment, so it isn't automatic like SMS. A payment that isn't shared or typed still appears only with the next statement, which stays the source of truth. Every screenshot is booked to the SBI account, even if Google Pay used another bank. D-027's accepted risk now also covers what is read from screenshots.
+
+## D-041 · Reading a screenshot: on this machine, several times, and refuse when unsure (Stage 2)
+
+**Decision:** The API starts a Python command for each image (`python -m cashlit_parser.screenshot`, like D-029), which runs Tesseract and applies the patterns in `config/screenshot.yaml`. The image goes through pipes only and is never written to a file, so there is nothing to delete, not even after a crash. No cloud service sees the image or its text.
+
+- **Amount:** Tesseract doesn't know `₹` and can read it as a digit. The sign is found by its shape (two bars across the full width), cut off, and the number alone is read at three sizes. Two readings must agree and none may differ.
+- **UPI transaction ID:** exactly 12 digits, and three of four readings must agree. The date is read twice.
+- **Finding the amount:** it is the largest text below the heading. Text above the heading is skipped, because the letter in the profile circle can be larger than the amount.
+- **Bills:** the heading is "Pay <biller>" and there can be a fee. If the screen lists a total, it must equal the amount at the top, otherwise the screenshot is refused.
+- **Refused, with a code:** anything without a certain amount, UPI transaction ID, direction and date, and any payment not marked as completed. It goes to `ingestion_issues` with the fields that could be read (encrypted), and the bot and `/review` say why. `review_items` couldn't hold it, because those questions are always about an existing entry.
+- **Not returned by the parser:** UPI IDs, account digits and the owner's own name. Nothing needs them.
+
+`npm run screenshot:inspect -- <file>` prints the masked layout, as in D-028.
+
+**Why:** A wrong amount is worse than asking again (D-021), and one wrong digit in the ID would make it a different payment. On 900 drawn amounts this read 897 correctly, refused 3 and got none wrong; reading at larger sizes had turned 7,777 into 7,177.
+**Trade-off:** About 3 seconds per real screenshot on the laptop. Some readable screenshots are refused. If Google Pay changes its screen, screenshots are refused until the patterns are updated. Those numbers come from made-up screens in common fonts. Of the first four real screenshots, two were refused (a bill and a large profile letter) and none needed a looser check to be accepted; other kinds of payment screens may still need a new pattern.
+
+## D-042 · One route for the phone, with its own token, and no confirmation step (Stage 2)
+
+**Decision:** `POST /v1/ingest/screenshot` takes a raw PNG or JPEG of up to 5 MB. The phone sends it with the HTTP Shortcuts app. `tailscale serve` forwards this one path to the API, which still listens on 127.0.0.1 only.
+
+- **Own token:** `INGEST_TOKEN` opens this route and nothing else, and the API's own token doesn't open it. It is checked before the body is read. Without it in `.env` the route doesn't exist.
+- **Answers:** what happened (`saved`, `duplicate`, `review`), never what was read.
+- **Added at once:** a readable payment counts immediately, without asking. The bot sends the usual entry message with Undo, Edit and Pick category. Payee and note stay out of the chat (D-034).
+- **Once only:** the UPI transaction ID and direction identify the payment, whatever source it came from. An entry that was undone stays undone.
+- **Also typed by hand:** both entries are kept and the bot points it out. Linking them silently could hide a second, real payment.
+- **Delivery:** the result goes through the `notifications` table and the bot asks for it every 3 seconds. Quiet hours don't apply, because the owner has just done something.
+
+**Why:** A stolen phone token can add false entries, which can be undone, but can't read or change anything. Sending the image through the bot would have been simpler, but Telegram would keep it. A raw body needs no upload library, and the dashboard (Stage 7) can send a file the same way. Plain HTTP is fine inside Tailscale, which encrypts the traffic; an HTTPS certificate would put the laptop's name in public certificate logs.
+**Trade-off:** A wrong reading that passes every check counts until it is noticed, at the latest when the statement shows another amount. The laptop has to be on when sharing. Stage 7 needs HTTPS anyway, because Telegram requires it for a Mini App.

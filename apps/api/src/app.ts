@@ -3,6 +3,12 @@ import Fastify from "fastify";
 import { isValidBearer } from "./auth";
 import { type ExportRouteDeps, registerExportRoutes } from "./routes/export";
 import { registerErrorHandler } from "./routes/http";
+import {
+  INGEST_PATHS,
+  type IngestRouteDeps,
+  registerIngestRoutes,
+  registerIssueRoutes,
+} from "./routes/ingest";
 import { type LedgerRouteDeps, registerLedgerRoutes } from "./routes/ledger";
 import { type NotificationRouteDeps, registerNotificationRoutes } from "./routes/notifications";
 import { type ReconcileRouteDeps, registerReconcileRoutes } from "./routes/reconcile";
@@ -16,6 +22,8 @@ export interface AppDeps {
   exports: Omit<ExportRouteDeps, "repo" | "now">;
   reconcile: ReconcileRouteDeps;
   notifications: NotificationRouteDeps;
+  /** token undefined: the phone's route doesn't exist. */
+  ingest: Omit<IngestRouteDeps, "token"> & { token: string | undefined };
 }
 
 /** Routes that don't need the bearer token. Everything else does. */
@@ -31,7 +39,10 @@ export function buildApp(deps: AppDeps) {
   app.addHook("onRequest", async (req, reply) => {
     const route = req.routeOptions.url;
     if (route && PUBLIC_ROUTES.has(route)) return;
-    if (!isValidBearer(req.headers.authorization, deps.internalToken)) {
+    // The phone's token opens the phone's route and nothing else, and no other token opens it.
+    const isIngest = route !== undefined && INGEST_PATHS.includes(route);
+    const token = isIngest ? deps.ingest.token : deps.internalToken;
+    if (token === undefined || !isValidBearer(req.headers.authorization, token)) {
       req.log.warn({ event: "auth_rejected", route: route ?? "unknown" }, "rejected request");
       return reply.code(401).send({ error: "unauthorized" });
     }
@@ -67,6 +78,9 @@ export function buildApp(deps: AppDeps) {
     now: deps.ledger.now,
   });
   registerNotificationRoutes(app, { ...deps.notifications, now: deps.ledger.now });
+  const { token, screenshots } = deps.ingest;
+  registerIssueRoutes(app, screenshots);
+  if (token !== undefined) registerIngestRoutes(app, { token, screenshots });
 
   return app;
 }

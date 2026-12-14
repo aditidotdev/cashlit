@@ -3,7 +3,15 @@ import type { AppConfig } from "../config";
 import { SOURCES, type SourceName } from "../config/ingestion";
 import type { FieldCipher } from "../crypto";
 import type { Db } from "../db/client";
-import { reviewItems, statementImports, statementLines, transactions } from "../db/schema";
+import {
+  ingestionIssues,
+  reviewItems,
+  statementImports,
+  statementLines,
+  transactions,
+} from "../db/schema";
+import { type IssueReason, partialFieldsSchema } from "../ingest/parser";
+import { ISSUE_FIELDS_PURPOSE } from "../ingest/screenshot";
 import { sumToPaise } from "../ledger/money";
 import type { TransactionView } from "../ledger/repo";
 import { coverageGaps, coveredUpTo, type DayRange } from "./coverage";
@@ -39,6 +47,15 @@ export type ReviewCard =
       transaction: TransactionView;
     }
   | { type: "not_in_statement"; id: string; transaction: TransactionView }
+  | {
+      /** A screenshot that couldn't be read: what is known about it. */
+      type: "unread_screenshot";
+      id: string;
+      reason: IssueReason;
+      sharedAt: Date;
+      amountPaise: number | null;
+      occurredAt: Date | null;
+    }
   | { type: "needs_category"; transaction: TransactionView };
 
 export interface NextReview {
@@ -56,8 +73,8 @@ export interface SourceStatus {
 export interface ReconcileQueries {
   status(): Promise<ReconciliationStatus>;
   /**
-   * The next thing to answer: open questions first, then entries without a
-   * category, oldest first. `after` is the entry just skipped.
+   * The next thing to answer: open questions first, then screenshots that couldn't
+   * be read, then entries without a category, oldest first. `after` is the entry just skipped.
    */
   nextReview(after?: string): Promise<NextReview>;
   sources(): Promise<SourceStatus[]>;
@@ -162,7 +179,13 @@ export function createReconcileQueries(
           )
           .orderBy(asc(transactions.occurredAt), asc(transactions.id));
 
-        const remaining = open.length + uncategorised.length;
+        const issues = await tx
+          .select()
+          .from(ingestionIssues)
+          .where(isNull(ingestionIssues.resolvedAt))
+          .orderBy(asc(ingestionIssues.createdAt));
+
+        const remaining = open.length + issues.length + uncategorised.length;
         const view = async (id: string) => {
           const t = await store.repo.get(id);
           if (!t) throw new Error("review entry vanished");
@@ -185,6 +208,23 @@ export function createReconcileQueries(
                 amountPaise: line.amountPaise,
               },
               transaction,
+            },
+          };
+        }
+        const [issue] = issues;
+        if (issue) {
+          const { amountPaise, occurredAt } = partialFieldsSchema.parse(
+            JSON.parse(cipher.decrypt(issue.fieldsEnc, ISSUE_FIELDS_PURPOSE)),
+          );
+          return {
+            remaining,
+            card: {
+              type: "unread_screenshot",
+              id: issue.id,
+              reason: issue.reason as IssueReason,
+              sharedAt: issue.createdAt,
+              amountPaise,
+              occurredAt: occurredAt === null ? null : new Date(occurredAt),
             },
           };
         }

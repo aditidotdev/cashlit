@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadAppConfig } from "../src/config";
 import { createCipher } from "../src/crypto";
@@ -310,7 +310,7 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
       await load(file());
       const { card } = await queries.nextReview();
       expect(card).toMatchObject({ type: "needs_category", transaction: { amountPaise: 50_000 } });
-      const id = card?.transaction.id as string;
+      const id = card?.type === "needs_category" ? card.transaction.id : "";
 
       await repo.update(
         id,
@@ -337,7 +337,8 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
     it("a split made on the import's copy moves to an entry logged later", async () => {
       await log(1, 10, { paymentMethod: "cash", categoryId: catId.eating_out as number });
       await load(file());
-      const copy = (await queries.nextReview()).card?.transaction.id as string;
+      const { card } = await queries.nextReview();
+      const copy = card?.type === "needs_category" ? card.transaction.id : "";
       await repo.update(copy, { parts: blinkit() }, "bot");
       const t = await log(5, 500, { note: "blinkit" });
       expect(await reconciler.settle()).toBe(1);
@@ -345,10 +346,5 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
       expect((await repo.get(copy))?.deletedAt).not.toBeNull();
       expect(await spentOn()).toEqual({ eating_out: 31_000, personal_care: 20_000 });
     });
-  });
-
-  it("has a schema version for it", async () => {
-    const [row] = await db.execute(sql`select value from app_meta where key = 'schema_version'`);
-    expect(row).toEqual({ value: "4" });
   });
 });

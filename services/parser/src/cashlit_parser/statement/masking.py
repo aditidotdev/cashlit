@@ -27,9 +27,8 @@ _WORD = re.compile(r"[A-Za-z]+")
 _MASKED_RUN = re.compile(r"(?<![A-Za-z0-9])[Xx9]+(?![A-Za-z0-9])")
 
 
-def _mask_word(match: re.Match[str]) -> str:
-    word = match.group()
-    if word.lower() in KEEP_WORDS:
+def _mask_word(word: str, keep: frozenset[str]) -> str:
+    if word.lower() in keep:
         return word
     return "".join("X" if ch.isupper() else "x" for ch in word)
 
@@ -42,11 +41,12 @@ def _mask_other(ch: str) -> str:
     return "x"  # other scripts, accents and combining marks
 
 
-def mask(text: str) -> str:
+def mask(text: str, also_keep: frozenset[str] = frozenset()) -> str:
     """ "Txn Date 13 Dec, ROHIT 1,250.00" -> "Txn Date 99 Xxx, XXXXX 9,999.99"."""
+    keep = KEEP_WORDS | also_keep
     # Non-ASCII first, so "é" inside a word can't split it into a kept word and a rest.
     ascii_only = "".join(_mask_other(ch) for ch in text)
-    return _WORD.sub(_mask_word, ascii_only)
+    return _WORD.sub(lambda m: _mask_word(m.group(), keep), ascii_only)
 
 
 def shape(text: str) -> str:

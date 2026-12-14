@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadAppConfig } from "../src/config";
 import { createCipher } from "../src/crypto";
 import type { Db } from "../src/db/client";
-import { notifications, reviewItems } from "../src/db/schema";
+import { ingestionIssues, notifications, reviewItems } from "../src/db/schema";
 import { databaseName, ledgerCounts, purgeLedger } from "../src/ledger/purge";
 import { createLedgerRepo } from "../src/ledger/repo";
 import { syncReferenceData } from "../src/ledger/sync";
@@ -56,6 +56,12 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
     await conn.db
       .insert(reviewItems)
       .values({ kind: "confirm_match", transactionId: transaction.id, lineId: line.id });
+    await conn.db.insert(ingestionIssues).values({
+      source: "screenshot",
+      reason: "unreadable",
+      contentKey: "x",
+      fieldsEnc: "v1.x.x.x",
+    });
     await conn.db.insert(notifications).values({ kind: "statement_stale", dedupeKey: "x" });
 
     expect(await ledgerCounts(conn.db)).toEqual({
@@ -65,6 +71,7 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
       statement_imports: 1,
       statement_lines: 1,
       review_items: 1,
+      ingestion_issues: 1,
       notifications: 1,
       audit_log: 2,
       user_settings: 1,
@@ -77,6 +84,7 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
       statement_imports: 0,
       statement_lines: 0,
       review_items: 0,
+      ingestion_issues: 0,
       notifications: 0,
       audit_log: 0,
       user_settings: 0,

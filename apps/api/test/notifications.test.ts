@@ -7,6 +7,7 @@ import { LedgerError } from "../src/ledger/repo";
 import { isQuiet, staleStatement } from "../src/notifications";
 import {
   fakeExportDeps,
+  fakeIngestDeps,
   fakeLedgerDeps,
   fakeNotificationDeps,
   fakeReconcileDeps,
@@ -59,6 +60,7 @@ it("the config refuses a time that doesn't exist", () => {
     sources: {
       manual: on,
       statement: { ...on, stale_after_days: 15 },
+      screenshot: on,
       sms: on,
       email: on,
       notification: on,
@@ -86,6 +88,7 @@ describe("routes", () => {
       exports: fakeExportDeps(),
       reconcile: fakeReconcileDeps(),
       notifications: deps,
+      ingest: fakeIngestDeps(),
     });
     return { app, ...deps };
   }

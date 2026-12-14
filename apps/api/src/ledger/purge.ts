@@ -14,6 +14,7 @@ export const PURGED_TABLES = [
   "statement_imports",
   "statement_lines",
   "review_items",
+  "ingestion_issues",
   "notifications",
   "audit_log",
   "user_settings",

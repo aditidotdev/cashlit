@@ -1,9 +1,11 @@
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { AppConfig } from "./config";
 import type { FieldCipher } from "./crypto";
 import type { Db } from "./db/client";
-import { notifications } from "./db/schema";
-import { LedgerError } from "./ledger/repo";
+import { ingestionIssues, notifications } from "./db/schema";
+import { type IssueReason, partialFieldsSchema } from "./ingest/parser";
+import { ISSUE_FIELDS_PURPOSE } from "./ingest/screenshot";
+import { createLedgerRepo, LedgerError, type TransactionView } from "./ledger/repo";
 import { coveredUpTo } from "./reconcile/coverage";
 import { type Day, dayOf, daysBetween } from "./reconcile/days";
 import { createStore } from "./reconcile/store";
@@ -23,7 +25,35 @@ export interface StatementStale {
 export type Reminder = StatementStale;
 export type DueNotification = Reminder & { id: number };
 
+/**
+ * What became of a screenshot the owner just shared. Built when it is sent, from
+ * the stored id, so it shows the entry as it is by then.
+ */
+export type ScreenshotNews =
+  | {
+      kind: "screenshot_saved";
+      transaction: TransactionView;
+      /** An entry typed by hand has the same amount and day. */
+      typedToo: boolean;
+    }
+  | { kind: "screenshot_known"; transaction: TransactionView }
+  | {
+      kind: "screenshot_unread";
+      reason: IssueReason;
+      amountPaise: number | null;
+      occurredAt: Date | null;
+    };
+export type InstantNotification = ScreenshotNews & { id: number };
+const INSTANT_KINDS = [
+  "screenshot_saved",
+  "screenshot_known",
+  "screenshot_unread",
+] as const satisfies readonly ScreenshotNews["kind"][];
+const INSTANT_BATCH = 10;
+
 export interface Notifier {
+  /** Answers to something the owner just did. Quiet hours don't apply. Oldest first. */
+  instant(): Promise<InstantNotification[]>;
   /** What to send now; empty during quiet hours. Only things that are still true. */
   due(now?: Date): Promise<DueNotification[]>;
   /** Safe to repeat. */
@@ -60,8 +90,53 @@ export function staleStatement(
 export function createNotifier(db: Db, cipher: FieldCipher, config: AppConfig): Notifier {
   const tz = config.ledger.display_timezone;
   const { sources, quiet_hours } = config.ingestion;
+  const repo = createLedgerRepo(db, cipher, config);
+
+  async function newsFor(kind: string, payload: unknown): Promise<ScreenshotNews | null> {
+    const { transactionId, typedToo, issueId } = payload as {
+      transactionId?: string;
+      typedToo?: boolean;
+      issueId?: string;
+    };
+    if (kind === "screenshot_unread") {
+      const [issue] = await db
+        .select()
+        .from(ingestionIssues)
+        .where(eq(ingestionIssues.id, issueId as string));
+      if (!issue) return null;
+      const { amountPaise, occurredAt } = partialFieldsSchema.parse(
+        JSON.parse(cipher.decrypt(issue.fieldsEnc, ISSUE_FIELDS_PURPOSE)),
+      );
+      return {
+        kind,
+        reason: issue.reason as IssueReason,
+        amountPaise,
+        occurredAt: occurredAt === null ? null : new Date(occurredAt),
+      };
+    }
+    const transaction = await repo.get(transactionId as string);
+    if (!transaction) return null;
+    return kind === "screenshot_saved"
+      ? { kind, transaction, typedToo: typedToo === true }
+      : { kind: "screenshot_known", transaction };
+  }
 
   return {
+    async instant() {
+      const rows = await db
+        .select()
+        .from(notifications)
+        .where(and(inArray(notifications.kind, [...INSTANT_KINDS]), isNull(notifications.sentAt)))
+        .orderBy(asc(notifications.id))
+        .limit(INSTANT_BATCH);
+      const news: InstantNotification[] = [];
+      for (const { id, kind, payload } of rows) {
+        const item = await newsFor(kind, payload);
+        if (item) news.push({ id, ...item });
+      }
+      return news;
+    },
+
     async due(now = new Date()) {
       if (isQuiet(now, quiet_hours, tz)) return [];
       return db.transaction(async (tx) => {

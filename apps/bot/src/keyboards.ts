@@ -152,6 +152,12 @@ export function reviewKeyboard(card: ReviewCard, categories: Category[]): Inline
       ? kb.text("✂️ Split", encode({ type: "editField", txId: t.id, field: "split" }))
       : kb;
   }
+  if (card.type === "unread_screenshot") {
+    return new InlineKeyboard().text(
+      "🗑️ Dismiss",
+      encode({ type: "reviewDismiss", issueId: card.id }),
+    );
+  }
   const answer = (a: ReviewAnswer) =>
     encode({ type: "reviewAnswer", reviewId: card.id, answer: a });
   return card.type === "confirm_match"

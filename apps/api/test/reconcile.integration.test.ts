@@ -641,6 +641,7 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
       expect(await queries.sources()).toEqual([
         { source: "manual", enabled: true, lastSeenAt: null },
         { source: "statement", enabled: true, lastSeenAt: null },
+        { source: "screenshot", enabled: true, lastSeenAt: null },
         { source: "sms", enabled: false, lastSeenAt: null },
         { source: "email", enabled: false, lastSeenAt: null },
         { source: "notification", enabled: false, lastSeenAt: null },

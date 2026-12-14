@@ -8,6 +8,7 @@ import { maskEmail } from "../src/settings";
 import {
   CATEGORIES,
   fakeExportDeps,
+  fakeIngestDeps,
   fakeLedgerDeps,
   fakeNotificationDeps,
   fakeReconcileDeps,
@@ -154,6 +155,7 @@ function setup(opts: { email?: string | null; mailer?: boolean } = {}) {
     },
     reconcile: fakeReconcileDeps(),
     notifications: fakeNotificationDeps(),
+    ingest: fakeIngestDeps(),
   });
   return { app, repo, ...exportsDeps, logs };
 }

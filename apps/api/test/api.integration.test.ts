@@ -16,6 +16,7 @@ import { createReconcileQueries } from "../src/reconcile/queries";
 import { createSettingsRepo } from "../src/settings";
 import { createStatusRepo } from "../src/status";
 import { bankAccount } from "./helpers/bank-file";
+import { fakeIngestDeps } from "./helpers/fake-ledger";
 import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
 
 // The whole path with no fakes: HTTP → validation → parser → repo → Postgres (test DB).
@@ -55,6 +56,7 @@ describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
         queries: createReconcileQueries(conn.db, cipher, config),
       },
       notifications: { notifier: createNotifier(conn.db, cipher, config) },
+      ingest: fakeIngestDeps(),
     });
   });
   afterAll(async () => {

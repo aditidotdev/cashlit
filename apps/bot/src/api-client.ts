@@ -45,14 +45,14 @@ const apiTransactionSchema = z.object({
   payeeName: z.string().nullable(),
   payeeFromBank: z.boolean(),
   note: z.string().nullable(),
-  source: z.enum(["manual", "statement", "sms", "email", "notification"]),
+  source: z.enum(["manual", "statement", "screenshot", "sms", "email", "notification"]),
   status: z.enum(["confirmed", "unconfirmed"]),
   deleted: z.boolean(),
 });
 
 /**
- * Telegram keeps chats on its servers, so what the bank says about people is
- * dropped here, on arrival: no message can show it by mistake. What the owner
+ * Telegram keeps chats on its servers, so what the bank or a screenshot says about
+ * people is dropped here, on arrival: no message can show it by mistake. What the owner
  * typed in this chat stays.
  */
 const transactionSchema = apiTransactionSchema.transform(({ payeeFromBank, ...t }) => ({
@@ -121,6 +121,15 @@ const DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const REVIEW_ANSWERS = ["same", "separate", "cash", "duplicate", "keep"] as const;
 export type ReviewAnswer = (typeof REVIEW_ANSWERS)[number];
 
+/** A screenshot that couldn't be read. The API sends no names or notes with it. */
+const unreadSchema = z.object({
+  /** A code; messages.ts has the words. */
+  reason: z.string(),
+  amount: z.string().nullable(),
+  occurredAt: z.string().nullable(),
+});
+export type UnreadScreenshot = z.infer<typeof unreadSchema>;
+
 const reviewCardSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("confirm_match"),
@@ -132,6 +141,11 @@ const reviewCardSchema = z.discriminatedUnion("type", [
     type: z.literal("not_in_statement"),
     id: z.string(),
     transaction: transactionSchema,
+  }),
+  unreadSchema.extend({
+    type: z.literal("unread_screenshot"),
+    id: z.string(),
+    sharedAt: z.string(),
   }),
   z.object({ type: z.literal("needs_category"), transaction: transactionSchema }),
 ]);
@@ -173,6 +187,24 @@ const notificationSchema = z.discriminatedUnion("kind", [
 ]);
 export type DueNotification = z.infer<typeof notificationSchema>;
 const notificationsSchema = z.object({ notifications: z.array(notificationSchema) });
+
+const newsSchema = z.discriminatedUnion("kind", [
+  z.object({
+    id: z.number().int(),
+    kind: z.literal("screenshot_saved"),
+    transaction: transactionSchema,
+    typedToo: z.boolean(),
+  }),
+  z.object({
+    id: z.number().int(),
+    kind: z.literal("screenshot_known"),
+    transaction: transactionSchema,
+  }),
+  unreadSchema.extend({ id: z.number().int(), kind: z.literal("screenshot_unread") }),
+]);
+export type ScreenshotNews = z.infer<typeof newsSchema>;
+const allNewsSchema = z.object({ notifications: z.array(newsSchema) });
+const dismissedSchema = z.object({ changed: z.boolean() });
 const okSchema = z.object({ ok: z.literal(true) });
 
 export type SummaryPeriod = Summary["period"];
@@ -231,6 +263,10 @@ export interface ApiClient {
   getSources(): Promise<SourceStatus[]>;
   /** Reminders to send now (none during quiet hours). */
   getDueNotifications(): Promise<DueNotification[]>;
+  /** What became of screenshots shared just now (at any hour). */
+  getScreenshotNews(): Promise<ScreenshotNews[]>;
+  /** changed = false if the unreadable screenshot was already dealt with. */
+  dismissIssue(id: string): Promise<{ changed: boolean }>;
   markNotificationSent(id: number): Promise<void>;
 }
 
@@ -402,6 +438,10 @@ export function createApiClient(opts: {
     getSources: async () => (await request("GET", "/v1/sources", sourcesSchema)).sources,
     getDueNotifications: async () =>
       (await request("GET", "/v1/notifications/due", notificationsSchema)).notifications,
+    getScreenshotNews: async () =>
+      (await request("GET", "/v1/notifications/due?scope=instant", allNewsSchema)).notifications,
+    dismissIssue: (id) =>
+      request("POST", `/v1/review/issues/${encodeURIComponent(id)}/dismiss`, dismissedSchema),
     markNotificationSent: async (id) => {
       await request("POST", `/v1/notifications/${id}/sent`, okSchema);
     },
