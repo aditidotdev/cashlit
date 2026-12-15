@@ -60,6 +60,8 @@ export function tx(over: Partial<Transaction> = {}): Transaction {
   };
 }
 
+export const NO_FILING = { arrived: 0, filed: 0, guessed: 0, corrected: 0 };
+
 /** An ApiClient whose methods are vi.fn() with happy-path defaults; overrides are spied too. */
 export function fakeApi(over: Partial<ApiClient> = {}) {
   const spied = Object.fromEntries(
@@ -122,6 +124,7 @@ export function fakeApi(over: Partial<ApiClient> = {}) {
       unexplained: { undone: NONE, held: NONE, missing: NONE, all: NONE },
     })),
     getSources: vi.fn<ApiClient["getSources"]>(async () => []),
+    getFiling: vi.fn<ApiClient["getFiling"]>(async () => NO_FILING),
     getDueNotifications: vi.fn<ApiClient["getDueNotifications"]>(async () => []),
     getScreenshotNews: vi.fn<ApiClient["getScreenshotNews"]>(async () => []),
     dismissIssue: vi.fn<ApiClient["dismissIssue"]>(async () => ({ changed: true })),

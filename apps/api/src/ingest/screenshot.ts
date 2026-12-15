@@ -88,6 +88,11 @@ export function createScreenshotIngest(
     await store.lock();
     const existing = await known(tx, f);
     if (existing !== null) {
+      const { details } = await store.detailsOfCopy(existing);
+      if (details.payee !== null && f.payee !== null) {
+        const bank = { name: details.payee, upiId: details.upiId };
+        await store.repo.linkPayees(bank, { name: f.payee, upiId: null });
+      }
       await closeIssue(tx, eq(ingestionIssues.contentKey, contentKey), "retried", actor);
       await tell(tx, "screenshot_known", { transactionId: existing });
       return { result: "duplicate" };

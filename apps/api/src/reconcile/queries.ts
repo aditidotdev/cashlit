@@ -1,9 +1,10 @@
-import { and, asc, eq, isNull, max, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, max, type SQL, sql } from "drizzle-orm";
 import type { AppConfig } from "../config";
 import { SOURCES, type SourceName } from "../config/ingestion";
 import type { FieldCipher } from "../crypto";
 import type { Db } from "../db/client";
 import {
+  categoryGuesses,
   ingestionIssues,
   reviewItems,
   statementImports,
@@ -14,6 +15,7 @@ import { type IssueReason, partialFieldsSchema } from "../ingest/parser";
 import { ISSUE_FIELDS_PURPOSE } from "../ingest/screenshot";
 import { sumToPaise } from "../ledger/money";
 import type { TransactionView } from "../ledger/repo";
+import { type FilingStats, filingStats } from "../reports/filing";
 import { coverageGaps, coveredUpTo, type DayRange } from "./coverage";
 import type { Day } from "./days";
 import { createStore } from "./store";
@@ -56,7 +58,9 @@ export type ReviewCard =
       amountPaise: number | null;
       occurredAt: Date | null;
     }
-  | { type: "needs_category"; transaction: TransactionView };
+  | { type: "needs_category"; transaction: TransactionView }
+  /** The category was chosen by code, and not surely enough. */
+  | { type: "check_category"; transaction: TransactionView };
 
 export interface NextReview {
   /** Cards left, this one included. */
@@ -74,11 +78,16 @@ export interface ReconcileQueries {
   status(): Promise<ReconciliationStatus>;
   /**
    * The next thing to answer: open questions first, then screenshots that couldn't
-   * be read, then entries without a category, oldest first. `after` is the entry just skipped.
+   * be read, then entries without a category, then guessed categories to check, each
+   * oldest first. `after` is the entry just skipped or filed.
    */
   nextReview(after?: string): Promise<NextReview>;
   sources(): Promise<SourceStatus[]>;
+  /** How well entries of the last 30 days were filed without the owner. */
+  filing(now?: Date): Promise<FilingStats>;
 }
+
+const FILING_DAYS = 30;
 
 const tally = {
   count: sql<string>`count(*)`,
@@ -154,30 +163,52 @@ export function createReconcileQueries(
           .orderBy(asc(transactions.occurredAt), asc(reviewItems.id));
 
         const skipped = after ? await store.repo.get(after) : null;
-        const uncategorised = await tx
-          .select({ id: transactions.id })
-          .from(transactions)
-          .leftJoin(statementLines, eq(statementLines.transactionId, transactions.id))
-          .where(
-            and(
-              isNull(transactions.deletedAt),
-              isNull(transactions.categoryId),
-              // A split entry counts only while one of its parts has no category.
-              sql`(not exists (select 1 from transaction_parts pt
-                    where pt.transaction_id = "transactions"."id" and pt.deleted_at is null)
-                  or exists (select 1 from transaction_parts pt
-                    where pt.transaction_id = "transactions"."id" and pt.deleted_at is null
-                      and pt.category_id is null))`,
-              sql`${statementLines.isHistory} is not true`,
-              sql`not exists (select 1 from ${reviewItems} r
-                  where r.transaction_id = "transactions"."id" and r.resolved_at is null)`,
-              skipped
-                ? sql`(${transactions.occurredAt}, ${transactions.id}) >
-                    (${skipped.occurredAt.toISOString()}::timestamptz, ${skipped.id}::uuid)`
-                : undefined,
-            ),
-          )
-          .orderBy(asc(transactions.occurredAt), asc(transactions.id));
+        const entriesWhere = (which: SQL | undefined, afterSkipped: boolean) =>
+          tx
+            .select({ id: transactions.id })
+            .from(transactions)
+            .leftJoin(statementLines, eq(statementLines.transactionId, transactions.id))
+            .where(
+              and(
+                isNull(transactions.deletedAt),
+                which,
+                sql`${statementLines.isHistory} is not true`,
+                sql`not exists (select 1 from ${reviewItems} r
+                    where r.transaction_id = "transactions"."id" and r.resolved_at is null)`,
+                skipped && afterSkipped
+                  ? sql`(${transactions.occurredAt}, ${transactions.id}) >
+                      (${skipped.occurredAt.toISOString()}::timestamptz, ${skipped.id}::uuid)`
+                  : undefined,
+              ),
+            )
+            .orderBy(asc(transactions.occurredAt), asc(transactions.id));
+
+        // Guessed entries come last, so after one of them the others are done with.
+        const [guess] = skipped
+          ? await tx
+              .select({ id: categoryGuesses.transactionId })
+              .from(categoryGuesses)
+              .where(eq(categoryGuesses.transactionId, skipped.id))
+          : [];
+        const checking = guess !== undefined;
+        const uncategorised = checking
+          ? []
+          : await entriesWhere(
+              and(
+                isNull(transactions.categoryId),
+                // A split entry counts only while one of its parts has no category.
+                sql`(not exists (select 1 from transaction_parts pt
+                      where pt.transaction_id = "transactions"."id" and pt.deleted_at is null)
+                    or exists (select 1 from transaction_parts pt
+                      where pt.transaction_id = "transactions"."id" and pt.deleted_at is null
+                        and pt.category_id is null))`,
+              ),
+              true,
+            );
+        const guessed = await entriesWhere(
+          and(isNotNull(transactions.categoryId), eq(transactions.status, "unconfirmed")),
+          checking,
+        );
 
         const issues = await tx
           .select()
@@ -185,7 +216,7 @@ export function createReconcileQueries(
           .where(isNull(ingestionIssues.resolvedAt))
           .orderBy(asc(ingestionIssues.createdAt));
 
-        const remaining = open.length + issues.length + uncategorised.length;
+        const remaining = open.length + issues.length + uncategorised.length + guessed.length;
         const view = async (id: string) => {
           const t = await store.repo.get(id);
           if (!t) throw new Error("review entry vanished");
@@ -229,10 +260,17 @@ export function createReconcileQueries(
           };
         }
         const [next] = uncategorised;
-        if (!next) return { remaining, card: null };
-        return { remaining, card: { type: "needs_category", transaction: await view(next.id) } };
+        if (next) {
+          return { remaining, card: { type: "needs_category", transaction: await view(next.id) } };
+        }
+        const [check] = guessed;
+        if (!check) return { remaining, card: null };
+        return { remaining, card: { type: "check_category", transaction: await view(check.id) } };
       });
     },
+
+    filing: (now = new Date()) =>
+      filingStats(db, { start: new Date(now.getTime() - FILING_DAYS * 86_400_000), end: now }),
 
     async sources() {
       const seen = new Map<SourceName, Date | null>(

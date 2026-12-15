@@ -11,6 +11,7 @@ import {
   buttons,
   fakeApi,
   message,
+  NO_FILING,
   NONE,
   NOW,
   OWNER,
@@ -209,6 +210,7 @@ it("/status shows the last screenshot", () => {
       { source: "screenshot", enabled: true, lastSeenAt: NOW.toISOString() },
       { source: "notification", enabled: false, lastSeenAt: null },
     ],
+    NO_FILING,
     NOW,
   );
   expect(text).toContain("📡 Google Pay screenshots: last seen today, 2:00 pm");

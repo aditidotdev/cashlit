@@ -309,8 +309,8 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
       await log(1, 10, { categoryId: catId.eating_out as number, paymentMethod: "cash" });
       await load(file());
       const { card } = await queries.nextReview();
-      expect(card).toMatchObject({ type: "needs_category", transaction: { amountPaise: 50_000 } });
-      const id = card?.type === "needs_category" ? card.transaction.id : "";
+      expect(card).toMatchObject({ type: "check_category", transaction: { amountPaise: 50_000 } });
+      const id = card?.type === "check_category" ? card.transaction.id : "";
 
       await repo.update(
         id,
@@ -338,7 +338,7 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
       await log(1, 10, { paymentMethod: "cash", categoryId: catId.eating_out as number });
       await load(file());
       const { card } = await queries.nextReview();
-      const copy = card?.type === "needs_category" ? card.transaction.id : "";
+      const copy = card?.type === "check_category" ? card.transaction.id : "";
       await repo.update(copy, { parts: blinkit() }, "bot");
       const t = await log(5, 500, { note: "blinkit" });
       expect(await reconciler.settle()).toBe(1);

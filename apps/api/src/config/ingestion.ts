@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { clockTime } from "./schemas";
 
 /** Same names as the `txn_source` enum in the database. */
 export const SOURCES = [
@@ -12,7 +13,6 @@ export const SOURCES = [
 export type SourceName = (typeof SOURCES)[number];
 
 const source = z.strictObject({ enabled: z.boolean() });
-const clockTime = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "must be HH:MM, 24-hour");
 
 export const ingestionSchema = z.strictObject({
   sources: z.strictObject({

@@ -140,6 +140,8 @@ export function registerReconcileRoutes(
     return { changed, transaction: transactionDto(transaction) };
   });
 
+  app.get("/v1/filing", async () => ({ filing: await queries.filing(now?.()) }));
+
   app.get("/v1/sources", async () => ({
     sources: (await queries.sources()).map((s) => ({
       ...s,

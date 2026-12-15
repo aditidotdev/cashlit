@@ -152,6 +152,18 @@ export function reviewKeyboard(card: ReviewCard, categories: Category[]): Inline
       ? kb.text("✂️ Split", encode({ type: "editField", txId: t.id, field: "split" }))
       : kb;
   }
+  if (card.type === "check_category") {
+    const { id: txId, category, direction } = card.transaction;
+    const kb = new InlineKeyboard();
+    if (category) {
+      kb.text("✅ Correct", encode({ type: "reviewCategory", txId, categoryId: category.id }));
+    }
+    kb.text("🏷️ Change", encode({ type: "reviewBack", txId })).row();
+    if (direction === "debit") {
+      kb.text("✂️ Split", encode({ type: "editField", txId, field: "split" }));
+    }
+    return kb.text("⏭️ Skip", encode({ type: "reviewSkip", txId }));
+  }
   if (card.type === "unread_screenshot") {
     return new InlineKeyboard().text(
       "🗑️ Dismiss",
@@ -170,6 +182,12 @@ export function reviewKeyboard(card: ReviewCard, categories: Category[]): Inline
         .row()
         .text("👍 Keep it", answer("keep"));
 }
+
+/** Under a report: straight to the open questions, if there are any. */
+export const reportKeyboard = (toReview: number): InlineKeyboard | undefined =>
+  toReview === 0
+    ? undefined
+    : new InlineKeyboard().text(`🔎 Review ${toReview}`, encode({ type: "reviewStart" }));
 
 export function methodKeyboard(txId: string, current: string): InlineKeyboard {
   const buttons = METHODS.map((m): [string, string] => [

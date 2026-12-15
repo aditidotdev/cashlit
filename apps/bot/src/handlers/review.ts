@@ -1,5 +1,5 @@
 import type { Context } from "grammy";
-import { ApiError, type NextReview, needsCategory } from "../api-client";
+import { ApiError, isGuess, type NextReview, needsCategory } from "../api-client";
 import type { ReviewAction } from "../callback-data";
 import {
   categoryKeyboard,
@@ -74,6 +74,10 @@ export async function handleReviewAction(
   deps.logger.info({ event: "callback", action: action.type }, "button pressed");
   try {
     switch (action.type) {
+      case "reviewStart":
+        await sendNext(ctx, deps);
+        return undefined;
+
       case "reviewAnswer": {
         const { changed, transaction } = await api.resolveReview(action.reviewId, action.answer);
         // A second tap, or an edit settled it: say so, and don't send another card.
@@ -92,7 +96,7 @@ export async function handleReviewAction(
 
       case "reviewCategory": {
         const t = await api.getTransaction(action.txId);
-        if (t.deleted || !needsCategory(t)) {
+        if (t.deleted || !(needsCategory(t) || isGuess(t))) {
           await showTransaction(ctx, t, deps);
           return t.deleted ? TOAST.undoneFirst : TOAST.alreadyAnswered;
         }

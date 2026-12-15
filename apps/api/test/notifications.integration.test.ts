@@ -11,7 +11,16 @@ import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
 
 describe.skipIf(!testDbUrl)("reminders (Postgres)", () => {
   const cipher = createCipher({ dataKey: "a1".repeat(32), indexKey: "b2".repeat(32) });
-  const config = loadAppConfig();
+  // Without the owner's own budgets and bills, if this machine has them.
+  const base = loadAppConfig();
+  const off = { enabled: false, time: "20:00", late_days: 0 };
+  const config = {
+    ...base,
+    budgets: { monthly_paise: {} },
+    bills: { bills: {} },
+    // Reports have their own tests.
+    reminders: { ...base.reminders, weekly_report: off, monthly_report: off },
+  };
   const account = bankAccount([["2026-11-03", -100]]);
   /** 2 pm in India. */
   const on = (day: string) => new Date(`${day}T14:00:00+05:30`);

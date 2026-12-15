@@ -10,6 +10,8 @@ import {
   accounts,
   auditLog,
   categories,
+  categoryGuesses,
+  type GUESS_METHODS,
   payees,
   type sourceEnum,
   statementLines,
@@ -35,6 +37,14 @@ export type Status = "confirmed" | "unconfirmed";
 export interface BankPayee {
   name: string;
   upiId: string | null;
+}
+
+/** A category chosen by code (D-044). */
+export interface Guess {
+  categoryId: number;
+  method: (typeof GUESS_METHODS)[number];
+  /** false: counted in totals, and /review asks the owner to check it. */
+  sure: boolean;
 }
 
 /** One category's share of a split payment (D-037). */
@@ -187,6 +197,12 @@ export interface LedgerRepo {
   restore(id: string, actor: Actor): Promise<{ changed: boolean; transaction: TransactionView }>;
   softDeleteAll(actor: Actor): Promise<{ batchId: string; count: number }>;
   restoreAll(batchId: string, actor: Actor): Promise<{ count: number }>;
+  /** Saves a category chosen by code. false if the entry already has one, or was guessed before. */
+  fileGuess(id: string, guess: Guess): Promise<boolean>;
+  /** A guess that needs no check any more. It still doesn't count as the owner's answer. */
+  settleGuess(id: string): Promise<boolean>;
+  /** Both name who one UPI payment went to, so they share their memory. Keeps an earlier link. */
+  linkPayees(bank: BankPayee, screenshot: BankPayee): Promise<void>;
   summary(bounds: PeriodBounds): Promise<Summary>;
   /** Active (not archived) categories, parents first, in config order. */
   listCategories(): Promise<CategoryRef[]>;
@@ -407,6 +423,27 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
       // Raw rows: encrypted columns stay ciphertext in the audit trail.
       before: entry.before ?? null,
       after: entry.after ?? null,
+    });
+  }
+
+  /** A change made by the categoriser: audited as the system's, like any other. */
+  async function writeByCode(
+    ex: Executor,
+    before: TxRow,
+    set: Partial<typeof transactions.$inferInsert>,
+  ): Promise<void> {
+    const [after] = await ex
+      .update(transactions)
+      .set({ ...set, updatedAt: sql`now()` })
+      .where(eq(transactions.id, before.id))
+      .returning();
+    await audit(ex, {
+      entityType: "transaction",
+      entityId: before.id,
+      action: "update",
+      actor: "system",
+      before,
+      after,
     });
   }
 
@@ -657,6 +694,21 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
         if (categoryId !== before.categoryId) {
           next.categoryId = categoryId;
           next.status = statusFor(categoryId);
+        } else if (patch.categoryId != null && before.status === "unconfirmed") {
+          next.status = "confirmed"; // "yes, that's the right one"
+        }
+        if (next.categoryId !== undefined || patch.categoryId != null || patch.parts) {
+          const right = next.categoryId === undefined && !patch.parts;
+          await tx
+            .update(categoryGuesses)
+            .set({ outcome: right ? "confirmed" : "corrected", updatedAt: sql`now()` })
+            .where(
+              and(
+                eq(categoryGuesses.transactionId, id),
+                // Confirming a category the owner had picked doesn't make the old guess right.
+                right ? eq(categoryGuesses.outcome, "open") : undefined,
+              ),
+            );
         }
 
         // Nothing changed, nothing audited.
@@ -705,6 +757,48 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
         });
         return mustGetView(tx, id);
       });
+    },
+
+    async fileGuess(id, { categoryId, method, sure }) {
+      return db.transaction(async (tx) => {
+        const before = await lockRow(tx, id);
+        if (before.deletedAt || before.categoryId !== null) return false;
+        if ((await activeParts(tx, id)).length > 0) return false;
+        await checkCategory(tx, categoryId, before.direction);
+        const [guess] = await tx
+          .insert(categoryGuesses)
+          .values({ transactionId: id, method, categoryId })
+          .onConflictDoNothing()
+          .returning({ id: categoryGuesses.transactionId });
+        if (!guess) return false;
+        await writeByCode(tx, before, {
+          categoryId,
+          status: sure ? "confirmed" : "unconfirmed",
+        });
+        return true;
+      });
+    },
+
+    async settleGuess(id) {
+      return db.transaction(async (tx) => {
+        const before = await lockRow(tx, id);
+        if (before.deletedAt || before.categoryId === null || before.status === "confirmed") {
+          return false;
+        }
+        await writeByCode(tx, before, { status: "confirmed" });
+        return true;
+      });
+    },
+
+    async linkPayees(bank, screenshot) {
+      // Without a UPI ID, the bank's cut-off name could be several people.
+      if (bank.upiId === null || screenshot.upiId !== null) return;
+      const sameAsId = await bankPayeeIdFor(db, screenshot);
+      const id = await bankPayeeIdFor(db, bank);
+      await db
+        .update(payees)
+        .set({ sameAsId, updatedAt: sql`now()` })
+        .where(and(eq(payees.id, id), isNull(payees.sameAsId)));
     },
 
     async softDelete(id, actor) {

@@ -113,8 +113,8 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
     });
     expect(second).toMatchObject({
       source: "statement",
-      category: null,
-      status: "unconfirmed",
+      category: { slug: "entertainment" }, // from the note
+      status: "confirmed",
       payeeName: "ROHIT K",
       note: "movie",
       occurredAt: new Date("2026-11-06T06:30:00Z"),
@@ -655,8 +655,8 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
       await load(
         bankAccount([
           ["2026-11-02", -999], // history
-          ["2026-11-09", -40],
-          ["2026-11-10", -50],
+          ["2026-11-09", -40, { payee: null, upiId: null }],
+          ["2026-11-10", -50, { payee: null, upiId: null }],
           ["2026-11-11", -300], // 3 days from the entry on the 8th
         ]).file("2026-11-01", "2026-11-20"),
       );

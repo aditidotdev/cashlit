@@ -27,7 +27,7 @@ services:
       retries: 10
 
   redis:
-    # Used by BullMQ from Stage 3.
+    # Not used yet: reminders go through the notifications table (D-043).
     image: redis:7-alpine
     restart: unless-stopped
     command:

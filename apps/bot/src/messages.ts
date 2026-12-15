@@ -1,17 +1,21 @@
 import { formatIST } from "@cashlit/shared";
-import type {
-  ApiStatus,
-  DueNotification,
-  Part,
-  Reconciliation,
-  ReviewAnswer,
-  ReviewCard,
-  ScreenshotNews,
-  SourceStatus,
-  Summary,
-  Transaction,
-  Unparseable,
-  UnreadScreenshot,
+import {
+  type ApiStatus,
+  type Budget,
+  type DueNotification,
+  type Filing,
+  isGuess,
+  type Part,
+  type Reconciliation,
+  type Report,
+  type ReviewAnswer,
+  type ReviewCard,
+  type ScreenshotNews,
+  type SourceStatus,
+  type Summary,
+  type Transaction,
+  type Unparseable,
+  type UnreadScreenshot,
 } from "./api-client";
 import type { EditField } from "./callback-data";
 
@@ -89,7 +93,9 @@ function details(t: Transaction, now: Date): string[] {
     : t.direction === "debit"
       ? `${t.amount} ${t.payeeName ? `paid to ${t.payeeName}` : "spent"}`
       : `${t.amount} received${t.payeeName ? ` from ${t.payeeName}` : ""}`;
-  const category = t.category ? `${t.category.emoji} ${t.category.name}` : "❔ No category yet";
+  const category = t.category
+    ? `${t.category.emoji} ${t.category.name}${isGuess(t) ? " (my guess)" : ""}`
+    : "❔ No category yet";
   const filed = t.parts.length > 0 ? t.parts.map(partText) : [category];
   // A statement gives the day, not the time.
   const fromStatement = t.source === "statement";
@@ -150,8 +156,8 @@ export const HELP_REPLY = [
   "✏️ Edit changes category, amount, method, note, date or in/out, or splits it over categories",
   "🏷️ Pick category appears when I couldn't guess one",
   "",
-  "/review asks about anything your bank statement left open.",
-  "/status shows how far your statements reach.",
+  "/review asks about payments without a category, categories I guessed, and anything your bank statement left open.",
+  "/status shows how far your statements reach and how much I file by myself.",
   "/export emails you a CSV of everything.",
   "/delete_all deletes every entry (with undo).",
   "/cancel stops an edit in progress.",
@@ -305,11 +311,9 @@ function sideLines(side: Summary["debit"]): string[] {
   );
 }
 
-export function summaryText(s: Summary): string {
-  const lines = [`📅 ${periodTitle(s)}`];
-  if (s.count === 0) return [...lines, "Nothing logged yet."].join("\n");
-
-  lines.push("", `💸 Spent ${s.debit.total} · ${entries(s.debit.count)}`, ...sideLines(s.debit));
+/** Spent, received and moved, with the categories. */
+function totalLines(s: Summary): string[] {
+  const lines = [`💸 Spent ${s.debit.total} · ${entries(s.debit.count)}`, ...sideLines(s.debit)];
   if (s.credit.count > 0) {
     lines.push(
       "",
@@ -320,6 +324,14 @@ export function summaryText(s: Summary): string {
   if (s.moved.count > 0) {
     lines.push("", `🔄 Moved ${s.moved.total} · ${entries(s.moved.count)} (not counted above)`);
   }
+  return lines;
+}
+
+export function summaryText(s: Summary): string {
+  const lines = [`📅 ${periodTitle(s)}`];
+  if (s.count === 0) return [...lines, "Nothing logged yet."].join("\n");
+
+  lines.push("", ...totalLines(s));
   if (s.debit.byCategory.some((l) => l.category === null)) {
     lines.push("", "Tip: tap ✏️ Edit → 🏷️ Category under an entry to file it.");
   }
@@ -400,6 +412,9 @@ export function reviewText(remaining: number, card: ReviewCard, now: Date = new 
       break;
     case "needs_category":
       lines.push(...entry, "", "Pick a category:");
+      break;
+    case "check_category":
+      lines.push(...entry, "", "Is this category right?");
       break;
   }
   return lines.join("\n");
@@ -483,6 +498,7 @@ export function statusText(
   r: Reconciliation,
   toReview: number,
   sources: readonly SourceStatus[],
+  filing: Filing,
   now: Date = new Date(),
 ): string {
   const lines = ["📊 Status", ""];
@@ -504,6 +520,7 @@ export function statusText(
     }
   }
   lines.push("", toReview === 0 ? "🔎 Nothing to review" : `🔎 ${toReview} to review: /review`);
+  if (filing.arrived > 0) lines.push(`${filingLine(filing)} in the last 30 days`);
 
   const off = sources.filter((s) => !s.enabled).map((s) => SOURCE_LABELS[s.source] ?? s.source);
   const live = sources.filter((s) => s.enabled && s.source in SOURCE_LABELS);
@@ -515,9 +532,77 @@ export function statusText(
   return lines.join("\n");
 }
 
+/** "🤖 I filed 14 of 20 entries myself (70%), 2 corrected" */
+function filingLine({ arrived, filed, corrected }: Filing): string {
+  const percent = Math.floor((filed * 100) / arrived);
+  return `🤖 I filed ${filed} of ${entries(arrived)} myself (${percent}%)${corrected > 0 ? `, ${corrected} corrected` : ""}`;
+}
+
+const budgetLine = ({ category, spent, budget, percent }: Budget): string =>
+  `${percent >= 100 ? "🔴" : "•"} ${category.emoji} ${category.name}: ${spent} of ${budget} (${percent}%)`;
+
+/** The weekly summary and the monthly report. Categories and totals only. */
+function reportText(r: Report): string {
+  const { summary: s, change } = r;
+  const weekly = r.kind === "weekly_report";
+  const period = weekly ? "week" : "month";
+  const title = weekly
+    ? `Week of ${dayRange(s.firstDay, s.lastDay)}`
+    : calMonth.format(asDate(s.firstDay));
+  const lines = [`📅 ${title}`, "", ...totalLines(s)];
+  if (change) {
+    lines.push(
+      "",
+      change.paise === 0
+        ? `Spending: the same as the ${period} before`
+        : `Spending: ${change.amount} ${change.paise > 0 ? "more" : "less"} than the ${period} before`,
+    );
+  }
+  if (r.budgets.length > 0) {
+    const month = calMonth.format(asDate(s.lastDay));
+    lines.push("", weekly ? `🎯 Budgets for ${month} so far` : "🎯 Budgets");
+    lines.push(...r.budgets.map(budgetLine));
+  }
+  lines.push("");
+  if (r.filing.arrived > 0) lines.push(filingLine(r.filing));
+  lines.push(
+    r.coveredUpTo === null
+      ? "🏦 No bank statement imported yet: payments you didn't log are missing."
+      : r.coveredUpTo >= s.lastDay
+        ? "🏦 Checked against your bank statement."
+        : `🏦 Your bank statements reach ${calDay.format(asDate(r.coveredUpTo))}: later payments you didn't log are missing.`,
+  );
+  return lines.join("\n");
+}
+
+function billText({
+  name,
+  amount,
+  dueDay,
+  daysLeft,
+}: Extract<DueNotification, { kind: "bill_due" }>): string {
+  const what = `🧾 ${name}${amount ? ` (${amount})` : ""}`;
+  const day = calDay.format(asDate(dueDay));
+  if (daysLeft < 0) return `${what} was due on ${day}.`;
+  if (daysLeft === 0) return `${what} is due today.`;
+  return `${what} is due on ${day}, ${daysLeft === 1 ? "tomorrow" : `in ${daysLeft} days`}.`;
+}
+
 /** Reminders the bot sends on its own. */
 export function reminderText(r: DueNotification): string {
   switch (r.kind) {
+    case "weekly_report":
+    case "monthly_report":
+      return reportText(r);
+    case "bill_due":
+      return billText(r);
+    case "budget_alert": {
+      const name = `${r.category.emoji} ${r.category.name}`;
+      const numbers = `${r.spent} of ${r.budget} this month`;
+      return r.level === "over"
+        ? `🔴 ${name}: the budget is used up (${numbers}).`
+        : `🟠 ${name}: ${r.percent}% of the budget used by ${calDay.format(asDate(r.day))} (${numbers}).`;
+    }
     case "statement_stale": {
       const day = calDay.format(asDate(r.coveredUpTo));
       return [

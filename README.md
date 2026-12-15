@@ -69,6 +69,17 @@ Then send `/start` to your bot.
 
 Share the screen that shows the UPI transaction ID. If screenshots are refused, `npm run screenshot:inspect -- FILE` shows what was recognised without showing names or numbers; the patterns are in `config/screenshot.yaml`. Keep test images in `data/` (git-ignored) and delete them when done.
 
+**Categories without asking.** A payment that arrives without a category is filed by its note ("chai"), then by your last answers for that payee, then by the merchant's name (Swiggy). What isn't certain waits in `/review`, to confirm or change. The words are `category_keywords` in `config/quicklog.yaml`; local shops don't belong there, they are remembered from your answers. `/status` shows how many entries were filed without you.
+
+**Budgets, reports and bills.** Every Sunday at 20:00 the bot sends the week, and on the 1st at 10:00 the month before. For budget alerts and bill reminders, copy the examples, change them and restart the API; git ignores both files:
+
+```bash
+cp config/budgets.example.yaml config/budgets.yaml
+cp config/bills.example.yaml config/bills.yaml
+```
+
+Amounts are in paise (`500000` = ₹5,000). Times and thresholds are in `config/reminders.yaml`.
+
 **Test database.** Integration tests never touch the real ledger. They use `cashlit_test`, and refuse to run against a database whose name doesn't end in `_test`. Create it once, then set `TEST_DATABASE_URL` in `.env`:
 
 ```bash

@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { createCategoriser } from "../categorise";
 import { type AppConfig, accountForMethod } from "../config";
 import type { FieldCipher } from "../crypto";
 import {
   accounts,
   auditLog,
   categories,
+  categoryGuesses,
   payees,
   type REVIEW_RESOLUTIONS,
   reviewItems,
@@ -53,6 +55,7 @@ const LOCK_KEY = 4_201;
  */
 export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig, actor: Actor) {
   const repo = createLedgerRepo(tx, cipher, config);
+  const categoriser = createCategoriser(tx, cipher, config, repo);
   const rules = config.reconcile;
   const tz = config.ledger.display_timezone;
 
@@ -200,6 +203,12 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
       },
       actor,
     );
+    // The same UPI reference: the bank and Google Pay name the same payee.
+    if (entry.source === "screenshot" && line.refNo !== null && entry.refNo === line.refNo) {
+      if (payee && entry.payeeName !== null && entry.payeeFromBank) {
+        await repo.linkPayees(payee, { name: entry.payeeName, upiId: null });
+      }
+    }
   }
 
   const encryptHeld = (d: LineDetails) =>
@@ -371,6 +380,15 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     return { copy, details };
   }
 
+  /** The entry's category was chosen by code and the owner hasn't said anything about it. */
+  async function isOpenGuess(transactionId: string): Promise<boolean> {
+    const [row] = await tx
+      .select({ outcome: categoryGuesses.outcome })
+      .from(categoryGuesses)
+      .where(eq(categoryGuesses.transactionId, transactionId));
+    return row?.outcome === "open";
+  }
+
   /**
    * Entries the owner typed or shared as a screenshot, without a bank line, except
    * those they said are separate or fine.
@@ -449,7 +467,9 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
       await enrichEntry(entry.id, facts(line), details);
       const mine = await repo.get(entry.id);
       const filed = copy.category?.id;
-      if (mine?.category === null && mine.parts.length === 0) {
+      // What the owner chose on the copy moves over. A guess doesn't: it is made again.
+      const unfiled = mine?.category === null || (await isOpenGuess(entry.id));
+      if (mine && unfiled && mine.parts.length === 0 && !(await isOpenGuess(copy.id))) {
         if (copy.parts.length > 0) {
           const parts = copy.parts.map((p) => ({
             amountPaise: p.amountPaise,
@@ -477,10 +497,14 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     return linked;
   }
 
-  /** Catches up with everything done in the chat since the last import. Returns new links. */
+  /**
+   * Catches up with everything done in the chat since the last import, then files
+   * what can be filed. Returns how many entries were linked or filed.
+   */
   async function settle(account: number): Promise<number> {
     await settleStale(account);
-    return rematch(account);
+    const linked = await rematch(account);
+    return linked + (await categoriser.run());
   }
 
   /** Like lock(), but returns false instead of waiting. */
@@ -495,6 +519,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     repo,
     tryLock,
     lock: () => tx.execute(sql`select pg_advisory_xact_lock(${LOCK_KEY})`),
+    categorise: categoriser.run,
     accountId,
     startDay,
     files,
@@ -502,6 +527,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     unlinkedEntries,
     addEntry,
     enrichEntry,
+    detailsOfCopy,
     encryptHeld,
     confirmSame,
     confirmSeparate,

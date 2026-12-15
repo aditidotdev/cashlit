@@ -85,6 +85,11 @@ export const payees = pgTable("payees", {
   /** UPI IDs and similar, from Stage 2. Encrypted JSON array. */
   rawIdentifiersEnc: text("raw_identifiers_enc"),
   defaultCategoryId: smallint("default_category_id").references(() => categories.id),
+  /**
+   * The payee a screenshot named for the same UPI payment (D-044). The bank writes
+   * the name differently, so without this link they would be strangers.
+   */
+  sameAsId: uuid("same_as_id").references((): AnyPgColumn => payees.id),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -180,6 +185,36 @@ export const transactionParts = pgTable(
       .on(t.transactionId, t.position)
       .where(sql`${t.deletedAt} is null`),
     index("transaction_parts_category_idx").on(t.categoryId),
+  ],
+);
+
+/** What a category chosen by code was based on (D-044). */
+export const GUESS_METHODS = ["note", "payee", "merchant"] as const;
+/** open: the owner hasn't said anything about it. */
+export const GUESS_OUTCOMES = ["open", "confirmed", "corrected"] as const;
+
+/**
+ * Entries whose category was chosen by code, at most once per entry. Keeps the
+ * owner's answers apart from the code's own, so it never learns from itself.
+ */
+export const categoryGuesses = pgTable(
+  "category_guesses",
+  {
+    transactionId: uuid("transaction_id")
+      .primaryKey()
+      .references(() => transactions.id),
+    method: text("method").notNull(),
+    /** What was guessed, also after a correction. */
+    categoryId: smallint("category_id")
+      .notNull()
+      .references(() => categories.id),
+    outcome: text("outcome").notNull().default("open"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check("category_guesses_method_check", inList(t.method, GUESS_METHODS)),
+    check("category_guesses_outcome_check", inList(t.outcome, GUESS_OUTCOMES)),
   ],
 );
 

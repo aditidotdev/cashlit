@@ -12,6 +12,11 @@ export const word = z
   .max(30)
   .refine((w) => w === w.toLowerCase() && !/\s/.test(w), "must be one lower-case word");
 
+/** "20:00" */
+export const clockTime = z
+  .string()
+  .regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "must be HH:MM, 24-hour");
+
 /** Reports the first repeated value in a list, or undefined. */
 export function firstDuplicate<T>(values: readonly T[]): T | undefined {
   const seen = new Set<T>();

@@ -36,6 +36,8 @@ export type BulkAction =
 
 /** Buttons on /review cards. The category ones work like their TxAction twins, then move on. */
 export type ReviewAction =
+  /** Under the weekly summary: sends the first card. */
+  | { type: "reviewStart" }
   | { type: "reviewAnswer"; reviewId: string; answer: ReviewAnswer }
   | { type: "reviewCategory"; txId: string; categoryId: number }
   | { type: "reviewParent"; txId: string; parentId: number }
@@ -111,6 +113,9 @@ export function encode(action: Action): string {
       break;
     case "deleteAllUndo":
       data = `da:undo:${action.batchId}`;
+      break;
+    case "reviewStart":
+      data = "rs";
       break;
     case "reviewAnswer":
       data = `ra:${action.reviewId}:${action.answer}`;
@@ -201,6 +206,7 @@ const patterns: [RegExp, (m: RegExpExecArray) => Action][] = [
     new RegExp(`^rp:(${UUID}):(${ID})$`),
     (m) => ({ type: "reviewParent", txId: m[1] as string, parentId: Number(m[2]) }),
   ],
+  [/^rs$/, () => ({ type: "reviewStart" })],
   [new RegExp(`^rb:(${UUID})$`), (m) => ({ type: "reviewBack", txId: m[1] as string })],
   [new RegExp(`^rd:(${UUID})$`), (m) => ({ type: "reviewDismiss", issueId: m[1] as string })],
   [new RegExp(`^rk:(${UUID})$`), (m) => ({ type: "reviewSkip", txId: m[1] as string })],

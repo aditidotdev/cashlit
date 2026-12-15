@@ -1,7 +1,7 @@
 import type { Logger } from "@cashlit/shared";
 import type { InlineKeyboard } from "grammy";
 import type { ApiClient } from "./api-client";
-import { mainKeyboard } from "./keyboards";
+import { mainKeyboard, reportKeyboard } from "./keyboards";
 import { reminderText, screenshotText } from "./messages";
 
 const REMINDERS_EVERY_MS = 5 * 60 * 1000;
@@ -67,6 +67,7 @@ export const createReminderCheck = (deps: NotifierDeps) =>
         id: r.id,
         kind: r.kind,
         text: reminderText(r),
+        keyboard: "toReview" in r ? reportKeyboard(r.toReview) : undefined,
       })),
     deps,
   );

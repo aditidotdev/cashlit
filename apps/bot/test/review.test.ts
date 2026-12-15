@@ -98,6 +98,30 @@ describe("/review cards", () => {
     ]);
   });
 
+  it("shows a guess to confirm, change, split or skip", async () => {
+    const guess: ReviewCard = {
+      type: "check_category",
+      transaction: tx({ ...fromBank, category: tx().category, status: "unconfirmed" }),
+    };
+    const { bot, sent } = setup(fakeApi({ nextReview: next(guess) }));
+    await bot.handleUpdate(message(OWNER, "/review"));
+    expect(text(sent[0])).toContain("(my guess)");
+    expect(text(sent[0])).toMatch(/Is this category right\?$/);
+    expect(buttonData(sent[0]?.payload ?? {})).toEqual([
+      `rc:${TX}:${tx().category?.id}`,
+      `rb:${TX}`,
+      `ef:${TX}:split`,
+      `rk:${TX}`,
+    ]);
+  });
+
+  it("starts from the button under the weekly summary, as a new message", async () => {
+    const { bot, sent } = setup(fakeApi({ nextReview: next(uncategorised) }));
+    await bot.handleUpdate(press("rs"));
+    expect(text(of(sent, "sendMessage")[0])).toContain("3 to review");
+    expect(of(sent, "editMessageText")).toEqual([]);
+  });
+
   it("says so when there is nothing, or when the API is down", async () => {
     const empty = setup();
     await empty.bot.handleUpdate(message(OWNER, "/review"));
@@ -195,6 +219,14 @@ describe("filing a category", () => {
     expect(api.updateTransaction).toHaveBeenCalledWith(TX, { categoryId: 16 });
     expect(api.nextReview).toHaveBeenCalledWith(TX);
     expect(text(of(sent, "sendMessage")[0])).toContain("Anything you skipped comes back");
+  });
+
+  it("✅ Correct saves the guessed category as the owner's", async () => {
+    const guess = tx({ status: "unconfirmed" });
+    const { bot, sent, api } = setup(fakeApi({ getTransaction: async () => guess }));
+    await bot.handleUpdate(press(`rc:${TX}:${guess.category?.id}`));
+    expect(api.updateTransaction).toHaveBeenCalledWith(TX, { categoryId: guess.category?.id });
+    expect(toast(sent)).toBe(TOAST.updated);
   });
 
   it("an old card doesn't overwrite a category chosen since", async () => {
@@ -319,7 +351,9 @@ describe("/status", () => {
   ];
 
   it("shows coverage, differences and open questions", () => {
-    expect(statusText(imported, 4, sources, NOW)).toBe(
+    expect(
+      statusText(imported, 4, sources, { arrived: 20, filed: 14, guessed: 16, corrected: 2 }, NOW),
+    ).toBe(
       [
         "📊 Status",
         "",
@@ -331,6 +365,7 @@ describe("/status", () => {
         "• 1 in the statement, but undone here",
         "",
         "🔎 4 to review: /review",
+        "🤖 I filed 14 of 20 entries myself (70%), 2 corrected in the last 30 days",
         "Not set up: SMS, Email, Google Pay notifications",
       ].join("\n"),
     );

@@ -5,10 +5,24 @@ import type { Db } from "./db/client";
 import { ingestionIssues, notifications } from "./db/schema";
 import { type IssueReason, partialFieldsSchema } from "./ingest/parser";
 import { ISSUE_FIELDS_PURPOSE } from "./ingest/screenshot";
-import { createLedgerRepo, LedgerError, type TransactionView } from "./ledger/repo";
+import { type PeriodBounds, periodBounds } from "./ledger/periods";
+import { createLedgerRepo, LedgerError, type Summary, type TransactionView } from "./ledger/repo";
 import { coveredUpTo } from "./reconcile/coverage";
-import { type Day, dayOf, daysBetween } from "./reconcile/days";
+import { type Day, dayOf, daysBetween, noonOf } from "./reconcile/days";
+import { createReconcileQueries } from "./reconcile/queries";
 import { createStore } from "./reconcile/store";
+import { type FilingStats, filingStats } from "./reports/filing";
+import {
+  type BillDue,
+  type BudgetLevel,
+  billsDue,
+  budgetLevel,
+  clockIn,
+  monthlyReportDue,
+  percentUsed,
+  previousPeriod,
+  weeklyReportDue,
+} from "./reports/schedule";
 
 /**
  * Messages the bot sends on its own. The bot asks every few minutes what is
@@ -22,8 +36,49 @@ export interface StatementStale {
   coveredUpTo: Day;
   daysAgo: number;
 }
-export type Reminder = StatementStale;
+
+/** One category's budget for a month, and what is spent of it. */
+export interface BudgetStatus {
+  category: { slug: string; name: string; emoji: string };
+  spentPaise: number;
+  budgetPaise: number;
+  percent: number;
+}
+
+export interface BudgetAlert extends BudgetStatus {
+  kind: "budget_alert";
+  level: BudgetLevel;
+  /** The day the numbers are from. */
+  day: Day;
+}
+
+export interface BillReminder extends Omit<BillDue, "slug"> {
+  kind: "bill_due";
+}
+
+export interface PeriodReport {
+  kind: "weekly_report" | "monthly_report";
+  summary: Summary;
+  /** Spent in the period before; null when nothing was recorded then. */
+  previousSpentPaise: number | null;
+  /** For the month the period ends in. */
+  budgets: BudgetStatus[];
+  /** Payments that were never logged only show up once a statement covers them. */
+  coveredUpTo: Day | null;
+  filing: FilingStats;
+  toReview: number;
+}
+
+export type Reminder = StatementStale | BudgetAlert | BillReminder | PeriodReport;
 export type DueNotification = Reminder & { id: number };
+
+/** Something that may be due. The key makes it go out once; `build` runs only while it is unsent. */
+interface Candidate {
+  kind: Reminder["kind"];
+  dedupeKey: string;
+  /** null: there is nothing to say after all. */
+  build: () => Promise<Reminder | null>;
+}
 
 /**
  * What became of a screenshot the owner just shared. Built when it is sent, from
@@ -66,12 +121,7 @@ export function isQuiet(
   { from, to }: { from: string; to: string },
   timeZone: string,
 ): boolean {
-  const time = new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).format(now);
+  const time = clockIn(now, timeZone);
   return from <= to ? from <= time && time < to : time >= from || time < to;
 }
 
@@ -88,9 +138,11 @@ export function staleStatement(
 }
 
 export function createNotifier(db: Db, cipher: FieldCipher, config: AppConfig): Notifier {
-  const tz = config.ledger.display_timezone;
+  const { display_timezone: tz, week_starts_on } = config.ledger;
   const { sources, quiet_hours } = config.ingestion;
+  const { reminders } = config;
   const repo = createLedgerRepo(db, cipher, config);
+  const queries = createReconcileQueries(db, cipher, config);
 
   async function newsFor(kind: string, payload: unknown): Promise<ScreenshotNews | null> {
     const { transactionId, typedToo, issueId } = payload as {
@@ -121,6 +173,93 @@ export function createNotifier(db: Db, cipher: FieldCipher, config: AppConfig): 
       : { kind: "screenshot_known", transaction };
   }
 
+  const covered = () =>
+    db.transaction(async (tx) => {
+      const store = createStore(tx, cipher, config, "system");
+      return coveredUpTo(await store.files(await store.accountId()));
+    });
+
+  /** Every budget, in the order of the file. */
+  function budgetStatuses(month: Summary): BudgetStatus[] {
+    const spent = new Map(month.debit.byCategory.map((l) => [l.category?.slug, l.totalPaise]));
+    return Object.entries(config.budgets.monthly_paise).flatMap(([slug, budgetPaise]) => {
+      const category = config.categories.categories.find((c) => c.slug === slug);
+      if (!category) return [];
+      const spentPaise = spent.get(slug) ?? 0;
+      return {
+        category: { slug, name: category.name, emoji: category.emoji },
+        spentPaise,
+        budgetPaise,
+        percent: percentUsed(spentPaise, budgetPaise),
+      };
+    });
+  }
+
+  async function report(
+    kind: PeriodReport["kind"],
+    bounds: PeriodBounds,
+  ): Promise<PeriodReport | null> {
+    // Settles what it can first, so the totals below are the latest.
+    const { remaining } = await queries.nextReview();
+    const summary = await repo.summary(bounds);
+    if (summary.count === 0) return null;
+    const previous = await repo.summary(previousPeriod(bounds, tz, week_starts_on));
+    const month =
+      bounds.period === "month"
+        ? summary
+        : await repo.summary(periodBounds("month", noonOf(bounds.lastDay, tz), tz));
+    return {
+      kind,
+      summary,
+      previousSpentPaise: previous.count === 0 ? null : previous.debit.totalPaise,
+      budgets: budgetStatuses(month),
+      coveredUpTo: await covered(),
+      filing: await filingStats(db, bounds),
+      toReview: remaining,
+    };
+  }
+
+  /** Everything that is true now, sent or not. Most urgent first. */
+  async function findCandidates(now: Date): Promise<Candidate[]> {
+    const today = dayOf(now, tz);
+    const found: Candidate[] = [];
+    const ready = (dedupeKey: string, reminder: Reminder) =>
+      found.push({ kind: reminder.kind, dedupeKey, build: async () => reminder });
+
+    for (const { slug, ...bill } of billsDue(today, config.bills, reminders.bills.late_days)) {
+      ready(`bill_due:${slug}:${bill.dueDay}`, { kind: "bill_due", ...bill });
+    }
+
+    if (Object.keys(config.budgets.monthly_paise).length > 0) {
+      const month = periodBounds("month", now, tz);
+      for (const b of budgetStatuses(await repo.summary(month))) {
+        const level = budgetLevel(b.percent, today, month, reminders.budget_alerts);
+        if (level === null) continue;
+        const key = `budget_alert:${b.category.slug}:${month.firstDay}:${level}`;
+        ready(key, { kind: "budget_alert", ...b, level, day: today });
+      }
+    }
+
+    // One per covered day: a new statement moves that day, and the count starts again.
+    const stale = staleStatement(await covered(), today, sources.statement);
+    if (stale) ready(`statement_stale:${stale.coveredUpTo}`, stale);
+
+    const week = weeklyReportDue(now, reminders.weekly_report, tz, week_starts_on);
+    const month = monthlyReportDue(now, reminders.monthly_report, tz);
+    for (const [kind, bounds] of [
+      ["monthly_report", month],
+      ["weekly_report", week],
+    ] as const) {
+      if (!bounds) continue;
+      found.push({
+        kind,
+        dedupeKey: `${kind}:${bounds.firstDay}`,
+        build: () => report(kind, bounds),
+      });
+    }
+    return found;
+  }
+
   return {
     async instant() {
       const rows = await db
@@ -139,40 +278,26 @@ export function createNotifier(db: Db, cipher: FieldCipher, config: AppConfig): 
 
     async due(now = new Date()) {
       if (isQuiet(now, quiet_hours, tz)) return [];
-      return db.transaction(async (tx) => {
-        const store = createStore(tx, cipher, config, "system");
-        const covered = coveredUpTo(await store.files(await store.accountId()));
-        const stale = staleStatement(covered, dayOf(now, tz), sources.statement);
-        if (!stale) return [];
-
-        // One per covered day: a new statement moves that day, and the count starts again.
-        const reminders = new Map<string, Reminder>([
-          [`statement_stale:${stale.coveredUpTo}`, stale],
-        ]);
-        await tx
-          .insert(notifications)
-          .values(
-            [...reminders].map(([dedupeKey, { kind, ...payload }]) => ({
-              kind,
-              dedupeKey,
-              payload,
-            })),
-          )
-          .onConflictDoNothing({ target: notifications.dedupeKey });
-        const unsent = await tx
-          .select({ id: notifications.id, dedupeKey: notifications.dedupeKey })
-          .from(notifications)
-          .where(
-            and(
-              inArray(notifications.dedupeKey, [...reminders.keys()]),
-              isNull(notifications.sentAt),
-            ),
-          );
-        return unsent.flatMap(({ id, dedupeKey }) => {
-          const reminder = reminders.get(dedupeKey);
-          return reminder ? [{ id, ...reminder }] : [];
-        });
-      });
+      const candidates = await findCandidates(now);
+      if (candidates.length === 0) return [];
+      const byKey = new Map(candidates.map((c) => [c.dedupeKey, c]));
+      await db
+        .insert(notifications)
+        .values(candidates.map(({ kind, dedupeKey }) => ({ kind, dedupeKey })))
+        .onConflictDoNothing({ target: notifications.dedupeKey });
+      const unsent = await db
+        .select({ id: notifications.id, dedupeKey: notifications.dedupeKey })
+        .from(notifications)
+        .where(
+          and(inArray(notifications.dedupeKey, [...byKey.keys()]), isNull(notifications.sentAt)),
+        )
+        .orderBy(asc(notifications.id));
+      const due: DueNotification[] = [];
+      for (const { id, dedupeKey } of unsent) {
+        const reminder = await byKey.get(dedupeKey)?.build();
+        if (reminder) due.push({ id, ...reminder });
+      }
+      return due;
     },
 
     async markSent(id) {

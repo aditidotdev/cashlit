@@ -83,6 +83,9 @@ export function fakeRepo() {
     ),
     listCategories: vi.fn<LedgerRepo["listCategories"]>(async () => CATEGORIES),
     exportRows: vi.fn<LedgerRepo["exportRows"]>(async () => [sampleView()]),
+    fileGuess: vi.fn<LedgerRepo["fileGuess"]>(async () => true),
+    settleGuess: vi.fn<LedgerRepo["settleGuess"]>(async () => true),
+    linkPayees: vi.fn<LedgerRepo["linkPayees"]>(async () => undefined),
     countActive: vi.fn<LedgerRepo["countActive"]>(async () => 1),
   } satisfies LedgerRepo;
 }
@@ -134,6 +137,12 @@ export function fakeReconcileDeps() {
     })),
     nextReview: vi.fn<ReconcileQueries["nextReview"]>(async () => ({ remaining: 0, card: null })),
     sources: vi.fn<ReconcileQueries["sources"]>(async () => []),
+    filing: vi.fn<ReconcileQueries["filing"]>(async () => ({
+      arrived: 20,
+      filed: 14,
+      guessed: 16,
+      corrected: 2,
+    })),
   } satisfies ReconcileQueries;
   return { reconciler, queries };
 }

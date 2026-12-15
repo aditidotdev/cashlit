@@ -67,6 +67,7 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
     expect(await ledgerCounts(conn.db)).toEqual({
       transactions: 1,
       transaction_parts: 2,
+      category_guesses: 0,
       payees: 1,
       statement_imports: 1,
       statement_lines: 1,
@@ -80,6 +81,7 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
     expect(await ledgerCounts(conn.db)).toEqual({
       transactions: 0,
       transaction_parts: 0,
+      category_guesses: 0,
       payees: 0,
       statement_imports: 0,
       statement_lines: 0,

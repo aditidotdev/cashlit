@@ -115,6 +115,9 @@ quantity_words:
 # Category slug → extra words that pick it. First matching word in the text wins.
 # The names in categories.yaml work without being listed here, and win over these words.
 # Leave out shops you get refunds from: "refund from Amazon" needs Amazon as the payee.
+# The same words are looked for in the notes and payee names of screenshots and bank
+# lines (D-044). Keep to general words and big brands: local shops are remembered from
+# your answers, not listed here.
 category_keywords:
   eating_out:
     [

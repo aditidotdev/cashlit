@@ -60,7 +60,8 @@ export function registerCommands(bot: Bot, deps: HandlerDeps): void {
       const { remaining } = await deps.api.nextReview();
       const reconciliation = await deps.api.getReconciliation();
       const sources = await deps.api.getSources();
-      await ctx.reply(statusText(reconciliation, remaining, sources, deps.now()));
+      const filing = await deps.api.getFiling();
+      await ctx.reply(statusText(reconciliation, remaining, sources, filing, deps.now()));
       log.info({ event: "status_sent", remaining }, "status sent");
     } catch (err) {
       log.error({ event: "status_api_error", err }, "status failed");

@@ -1,8 +1,13 @@
 import { z } from "zod";
 import { formatPaise } from "../ledger/money";
-import type { InstantNotification, Notifier } from "../notifications";
+import type {
+  BudgetStatus,
+  DueNotification,
+  InstantNotification,
+  Notifier,
+} from "../notifications";
 import { type App, parse } from "./http";
-import { transactionDto } from "./ledger";
+import { summaryDto, transactionDto } from "./ledger";
 
 export interface NotificationRouteDeps {
   notifier: Notifier;
@@ -28,6 +33,36 @@ const newsDto = (n: InstantNotification) =>
       }
     : { ...n, transaction: transactionDto(n.transaction) };
 
+const budgetDto = (b: BudgetStatus) => ({
+  ...b,
+  spent: formatPaise(b.spentPaise),
+  budget: formatPaise(b.budgetPaise),
+});
+
+/** Categories, totals, dates and the owner's own bill names: Telegram stores what the bot sends. */
+function dueDto(n: DueNotification) {
+  switch (n.kind) {
+    case "statement_stale":
+      return n;
+    case "bill_due":
+      return { ...n, amount: n.amountPaise === null ? null : formatPaise(n.amountPaise) };
+    case "budget_alert":
+      return budgetDto(n);
+    default: {
+      const { summary, previousSpentPaise, budgets, ...rest } = n;
+      const change =
+        previousSpentPaise === null ? null : summary.debit.totalPaise - previousSpentPaise;
+      return {
+        ...rest,
+        summary: summaryDto(summary),
+        /** Against the period before; null when there is nothing to compare with. */
+        change: change === null ? null : { paise: change, amount: formatPaise(Math.abs(change)) },
+        budgets: budgets.map(budgetDto),
+      };
+    }
+  }
+}
+
 /** Messages for the bot to send: reminders, or answers to a screenshot just shared. */
 export function registerNotificationRoutes(
   app: App,
@@ -37,7 +72,9 @@ export function registerNotificationRoutes(
     const { scope } = parse(dueQuery, req.query, "scope");
     return {
       notifications:
-        scope === "instant" ? (await notifier.instant()).map(newsDto) : await notifier.due(now?.()),
+        scope === "instant"
+          ? (await notifier.instant()).map(newsDto)
+          : (await notifier.due(now?.())).map(dueDto),
     };
   });
 

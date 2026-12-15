@@ -66,6 +66,10 @@ export type Transaction = z.infer<typeof transactionSchema>;
 export const needsCategory = (t: Transaction): boolean =>
   t.parts.length > 0 ? t.parts.some((p) => p.category === null) : t.category === null;
 
+/** The category was chosen by code, and the owner hasn't checked it. */
+export const isGuess = (t: Transaction): boolean =>
+  t.category !== null && t.status === "unconfirmed";
+
 const savedSchema = z.object({
   created: z.boolean(),
   needsCategory: z.boolean(),
@@ -148,6 +152,7 @@ const reviewCardSchema = z.discriminatedUnion("type", [
     sharedAt: z.string(),
   }),
   z.object({ type: z.literal("needs_category"), transaction: transactionSchema }),
+  z.object({ type: z.literal("check_category"), transaction: transactionSchema }),
 ]);
 export type ReviewCard = z.infer<typeof reviewCardSchema>;
 const nextReviewSchema = z.object({
@@ -177,7 +182,51 @@ const sourcesSchema = z.object({
 });
 export type SourceStatus = z.infer<typeof sourcesSchema>["sources"][number];
 
+const filingSchema = z.object({
+  /** Entries that arrived without a category, and how many of them were filed right. */
+  arrived: z.number().int(),
+  filed: z.number().int(),
+  guessed: z.number().int(),
+  corrected: z.number().int(),
+});
+export type Filing = z.infer<typeof filingSchema>;
+
+const budgetSchema = z.object({
+  category: z.object({ slug: z.string(), name: z.string(), emoji: z.string() }),
+  spent: z.string(),
+  budget: z.string(),
+  percent: z.number().int(),
+});
+export type Budget = z.infer<typeof budgetSchema>;
+
+const reportSchema = z.object({
+  id: z.number().int(),
+  summary: summarySchema,
+  /** Spending against the period before; null when there is nothing to compare with. */
+  change: z.object({ paise: z.number().int(), amount: z.string() }).nullable(),
+  budgets: z.array(budgetSchema),
+  coveredUpTo: DAY.nullable(),
+  filing: filingSchema,
+  toReview: z.number().int(),
+});
+
 const notificationSchema = z.discriminatedUnion("kind", [
+  budgetSchema.extend({
+    id: z.number().int(),
+    kind: z.literal("budget_alert"),
+    level: z.enum(["warn", "over"]),
+    day: DAY,
+  }),
+  z.object({
+    id: z.number().int(),
+    kind: z.literal("bill_due"),
+    name: z.string(),
+    amount: z.string().nullable(),
+    dueDay: DAY,
+    daysLeft: z.number().int(),
+  }),
+  reportSchema.extend({ kind: z.literal("weekly_report") }),
+  reportSchema.extend({ kind: z.literal("monthly_report") }),
   z.object({
     id: z.number().int(),
     kind: z.literal("statement_stale"),
@@ -186,6 +235,7 @@ const notificationSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type DueNotification = z.infer<typeof notificationSchema>;
+export type Report = Extract<DueNotification, { kind: "weekly_report" | "monthly_report" }>;
 const notificationsSchema = z.object({ notifications: z.array(notificationSchema) });
 
 const newsSchema = z.discriminatedUnion("kind", [
@@ -261,6 +311,8 @@ export interface ApiClient {
   ): Promise<{ changed: boolean; transaction: Transaction }>;
   getReconciliation(): Promise<Reconciliation>;
   getSources(): Promise<SourceStatus[]>;
+  /** How well entries of the last 30 days were filed without the owner. */
+  getFiling(): Promise<Filing>;
   /** Reminders to send now (none during quiet hours). */
   getDueNotifications(): Promise<DueNotification[]>;
   /** What became of screenshots shared just now (at any hour). */
@@ -436,6 +488,8 @@ export function createApiClient(opts: {
       request("POST", `/v1/review/${encodeURIComponent(id)}/resolve`, changedSchema, { answer }),
     getReconciliation: () => request("GET", "/v1/reconciliation", reconciliationSchema),
     getSources: async () => (await request("GET", "/v1/sources", sourcesSchema)).sources,
+    getFiling: async () =>
+      (await request("GET", "/v1/filing", z.object({ filing: filingSchema }))).filing,
     getDueNotifications: async () =>
       (await request("GET", "/v1/notifications/due", notificationsSchema)).notifications,
     getScreenshotNews: async () =>

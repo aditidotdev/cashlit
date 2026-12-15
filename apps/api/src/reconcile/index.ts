@@ -47,7 +47,8 @@ export type Answer = (typeof ANSWERS)[number];
 export interface Reconciler {
   /**
    * Run after an entry was logged or changed: it may be a payment an earlier
-   * import already added. Returns how many entries were linked to a bank line.
+   * import already added, or tell the category of others. Returns how many entries
+   * were linked to a bank line or filed.
    * Does nothing while an import is running; the next review or import catches up.
    */
   settle(): Promise<number>;
@@ -224,6 +225,7 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
         // Days that are covered only now can settle entries next to an earlier line.
         await store.rematch(account);
         report.counts.missing = await store.flagMissing(account);
+        await store.categorise();
         report.gaps = coverageGaps(await store.files(account));
         if (dryRun) throw new DryRun(report);
         return report;
@@ -280,6 +282,7 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
         }
         // "Separate" may leave the entry without a bank line: ask about it now, not next month.
         await store.flagMissing(account);
+        await store.categorise();
         return { changed: true, transaction: await entry() };
       });
     },

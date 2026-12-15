@@ -98,8 +98,8 @@ describe.skipIf(!testDbUrl)("screenshots (Postgres)", () => {
       payeeName: "ROHIT KUMAR",
       payeeFromBank: true,
       note: "chai",
-      category: null,
-      status: "unconfirmed",
+      category: { slug: "eating_out" }, // from the note
+      status: "confirmed",
     });
 
     const [news] = await notifier.instant();
@@ -110,7 +110,7 @@ describe.skipIf(!testDbUrl)("screenshots (Postgres)", () => {
     });
     await notifier.markSent(news?.id as number);
     expect(await notifier.instant()).toEqual([]);
-    expect((await queries.nextReview()).card).toMatchObject({ type: "needs_category" });
+    expect((await queries.nextReview()).card).toBeNull();
     const seen = (await queries.sources()).find((s) => s.source === "screenshot");
     expect(seen).toMatchObject({ enabled: true, lastSeenAt: expect.any(Date) });
   });

@@ -289,6 +289,43 @@ function createVocabulary(config: AppConfig) {
   };
 }
 
+/** Finds a category in text that came with a payment, instead of in a typed message. */
+export interface TextCategoriser {
+  /** Category names and keywords, read as in a typed message. */
+  fromNote(note: string, direction: Direction): string | null;
+  /**
+   * Keywords only, whole words, in the name or the UPI ID. Not category names:
+   * "Family Store" isn't Family & gifts. null when two categories are named.
+   */
+  fromMerchant(name: string, upiId: string | null): string | null;
+}
+
+export function createTextCategoriser(config: AppConfig): TextCategoriser {
+  const { categoryOf, keywordSlug, tokenize } = createVocabulary(config);
+  const spending = new Set(
+    flattenCategories(config.categories).flatMap((c) => (c.kind === "expense" ? [c.slug] : [])),
+  );
+  return {
+    fromNote: (note, direction) =>
+      categoryOf(tokenize(note.normalize("NFKC").trim()), (kind) => kindFits(kind, direction)).slug,
+    fromMerchant(name, upiId) {
+      const account = upiId?.split("@")[0] ?? ""; // after the @ is the payee's bank or app
+      const words = `${name} ${account}`
+        .normalize("NFKC")
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u);
+      const found = new Set(
+        words.flatMap((w) => {
+          const slug = keywordSlug.get(w);
+          return slug !== undefined && spending.has(slug) ? [slug] : [];
+        }),
+      );
+      const [only] = found;
+      return found.size === 1 && only !== undefined ? only : null;
+    },
+  };
+}
+
 export function createPartsParser(config: AppConfig): PartsParser {
   const limits = config.ledger.limits;
   const { amountOf, readParts, restWords, tokenize } = createVocabulary(config);

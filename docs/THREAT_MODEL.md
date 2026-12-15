@@ -1,6 +1,6 @@
 # Threat model
 
-Version 5 · Stage 2B · 14 Dec 2026. Review at the end of every stage and in full in Stage 8.
+Version 6 · Stage 3 · 15 Dec 2026. Review at the end of every stage and in full in Stage 8.
 
 ## What we protect
 
@@ -28,7 +28,7 @@ Version 5 · Stage 2B · 14 Dec 2026. Review at the end of every stage and in fu
 | Laptop: memory, while one is read           | The screenshot and its text, a few seconds, never on disk        | Code running on the laptop                           |
 | Phone: forwarder app (Stage 2C, on hold)    | Bank SMS, Google Pay notifications                               | Phone apps with notification or SMS access           |
 | Cloud LLM provider (Stage 4)                | Anonymised monthly flows and ratios only                         | The provider                                         |
-| Ollama (Stage 3)                            | Raw text, kept on the laptop                                     | Nobody outside the laptop                            |
+| Ollama (not used yet, D-043)                | Raw text, kept on the laptop                                     | Nobody outside the laptop                            |
 | Laptop: `data/inbox/` (git-ignored)         | Bank statements, password-protected, from download until import  | Same as the laptop rows above                        |
 | Gmail (owner's account, Stage 1)            | `/export` CSV files: every entry, notes and payees in plain text | Google; anyone who takes over the Gmail account      |
 | Laptop: `data/exports/` (0600, git-ignored) | `npm run export:local` CSV files                                 | Same as the laptop rows above                        |
@@ -61,6 +61,8 @@ Version 5 · Stage 2B · 14 Dec 2026. Review at the end of every stage and in fu
 | T22 | A screenshot or what it shows leaks                                              | Never through Telegram or a cloud service. Held in memory and passed through pipes, never written to disk, so failures leave nothing behind. UPI IDs, account digits and the owner's name aren't returned by the parser. Payee and note are encrypted and never shown in the chat. Logs and answers carry result codes only; tested                                                  | ✅ Stage 2B                                                                                    |
 | T23 | A misread screenshot puts a wrong payment in the ledger                          | Amount, UPI transaction ID and date are read several times and must agree; failed or pending payments and anything uncertain are refused and go to `/review`. The entry appears in the chat with Undo, and the statement import shows any difference (D-041)                                                                                                                         | ✅ Stage 2B; patterns adjusted on four real screenshots, more to come in the first week of use |
 | T24 | Malicious image or hostile text in it (a payee or note chosen by someone else)   | Only PNG and JPEG, checked by content; 5 MB and 25 megapixel limits before decoding; one at a time, in a separate process that is killed after 20 seconds. Text is data only: control characters removed, no LLM reads it, formula cells in exports are prefixed with `'`                                                                                                            | ✅ Stage 2B; LLM use from Stage 3 falls under T11                                              |
+| T25 | A payee or note chosen by someone else steers a category                         | Text is only compared with a fixed word list, never run or sent to a model. On money in, the note and the name are ignored. A name match is checked by the owner in `/review`, and guesses never count as answers until confirmed (D-044). The worst case is a wrong category, visible in the chat                                                                                   |
+| T26 | Budget and bill amounts leak through git or Telegram                             | `config/budgets.yaml` and `config/bills.yaml` are git-ignored. The amounts do appear in the owner's chat, like other totals (T8); bill names are the owner's own words, and the example file says to leave out account numbers                                                                                                                                                       |
 
 ## Accepted risks
 

@@ -1,9 +1,19 @@
+import { existsSync } from "node:fs";
 import { configPath, loadYamlConfig } from "@cashlit/shared";
 import { type CategoriesConfig, categoriesSchema, flattenCategories } from "./categories";
+import { type CategoriseConfig, categoriseSchema } from "./categorise";
 import { type IngestionConfig, ingestionSchema } from "./ingestion";
 import { type LedgerConfig, ledgerSchema } from "./ledger";
 import { type QuicklogConfig, quicklogSchema } from "./quicklog";
 import { type ReconcileConfig, reconcileSchema } from "./reconcile";
+import {
+  type BillsConfig,
+  type BudgetsConfig,
+  billsSchema,
+  budgetsSchema,
+  type RemindersConfig,
+  remindersSchema,
+} from "./reminders";
 
 export {
   type CategoriesConfig,
@@ -12,10 +22,12 @@ export {
   flattenCategories,
   kindFits,
 } from "./categories";
+export type { CategoriseConfig } from "./categorise";
 export type { IngestionConfig } from "./ingestion";
 export { accountForMethod, type LedgerConfig } from "./ledger";
 export type { QuicklogConfig } from "./quicklog";
 export type { ReconcileConfig } from "./reconcile";
+export type { BillsConfig, BudgetsConfig, RemindersConfig } from "./reminders";
 
 export interface AppConfig {
   ledger: LedgerConfig;
@@ -23,6 +35,10 @@ export interface AppConfig {
   quicklog: QuicklogConfig;
   reconcile: ReconcileConfig;
   ingestion: IngestionConfig;
+  categorise: CategoriseConfig;
+  reminders: RemindersConfig;
+  budgets: BudgetsConfig;
+  bills: BillsConfig;
 }
 
 /**
@@ -60,19 +76,34 @@ export function crossValidate(cfg: AppConfig): AppConfig {
       problems.push(`reconcile.yaml kind_categories: unknown category "${s}"`);
   }
 
+  const topSpending = new Set(
+    cfg.categories.categories.flatMap((c) => (c.kind === "expense" ? [c.slug] : [])),
+  );
+  for (const s of Object.keys(cfg.budgets.monthly_paise)) {
+    if (!topSpending.has(s))
+      problems.push(`budgets.yaml: "${s}" is not a top-level spending category`);
+  }
+
   if (problems.length > 0) {
     throw new Error(`Config files disagree:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
   }
   return cfg;
 }
 
-/** Loads and validates config/ledger.yaml, categories.yaml, quicklog.yaml, reconcile.yaml and ingestion.yaml. */
+/** Loads and validates every file in config/ that the API uses. */
 export function loadAppConfig(resolve: (file: string) => string = configPath): AppConfig {
+  // The owner's own amounts: not in git, and fine to leave out.
+  const budgets = resolve("budgets.yaml");
+  const bills = resolve("bills.yaml");
   return crossValidate({
     ledger: loadYamlConfig(resolve("ledger.yaml"), ledgerSchema),
     categories: loadYamlConfig(resolve("categories.yaml"), categoriesSchema),
     quicklog: loadYamlConfig(resolve("quicklog.yaml"), quicklogSchema),
     reconcile: loadYamlConfig(resolve("reconcile.yaml"), reconcileSchema),
     ingestion: loadYamlConfig(resolve("ingestion.yaml"), ingestionSchema),
+    categorise: loadYamlConfig(resolve("categorise.yaml"), categoriseSchema),
+    reminders: loadYamlConfig(resolve("reminders.yaml"), remindersSchema),
+    budgets: existsSync(budgets) ? loadYamlConfig(budgets, budgetsSchema) : { monthly_paise: {} },
+    bills: existsSync(bills) ? loadYamlConfig(bills, billsSchema) : { bills: {} },
   });
 }

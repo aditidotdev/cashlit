@@ -376,3 +376,43 @@ The check never waits for a running import, and if it fails the saved change sta
 
 **Why:** A stolen phone token can add false entries, which can be undone, but can't read or change anything. Sending the image through the bot would have been simpler, but Telegram would keep it. A raw body needs no upload library, and the dashboard (Stage 7) can send a file the same way. Plain HTTP is fine inside Tailscale, which encrypts the traffic; an HTTPS certificate would put the laptop's name in public certificate logs.
 **Trade-off:** A wrong reading that passes every check counts until it is noticed, at the latest when the statement shows another amount. The laptop has to be on when sharing. Stage 7 needs HTTPS anyway, because Telegram requires it for a Mini App.
+
+## D-043 · Stage 3 is smaller: no LLM, no extra questions, no BullMQ (Stage 3)
+
+**Decision:** Stage 3 builds known merchants, payee memory, the weekly review, filing metrics, budgets with alerts, weekly and monthly reports, and bill reminders. Left out: the local LLM guess, the one-tap question when unsure together with the silent "best guess" under ₹100, the subscription finder, unusual-charge alerts and the monthly "money mistakes". A payment that can't be filed is saved without a category and waits in `/review`; the bot sends no extra question. Scheduled messages use the `notifications` table and the bot's 5-minute check (D-035) instead of BullMQ.
+**Why:** The owner chose to measure simple rules before adding a model. Most payments go to the same few payees, and for those an earlier answer is a better guide than a model's guess. The subscription, unusual-charge and mistakes features need more months of history, and the last one fits the agent in Stage 4. The notifications table already survives restarts and has a unique key per message, so a queue would only add a moving part.
+**Trade-off:** A first payment to an unknown payee with no note can't be filed, so 70% may not be reached. If two weeks of metrics stay below it, a few missing words in the keyword list come first, then the LLM. Redis runs unused until a stage needs it.
+
+## D-044 · Choosing a category: the note, then the owner's answers, then the merchant's name (Stage 3)
+
+**Decision:** `apps/api/src/categorise/` files entries without a category. The first step that says something wins:
+
+1. **Note:** category names and `category_keywords`, as in a typed message. Saved as confirmed.
+2. **Payee memory:** the owner's last 5 answers for the payee, per direction. All equal: that category, confirmed from 3 answers on and unconfirmed before. Different: the payee is mixed and nothing is guessed, not even from its name.
+3. **Merchant's name:** the same keywords as whole words in the payee's name or UPI ID. Category names don't count here ("Family Store"), and two categories in one name mean no guess. Always unconfirmed.
+
+On money in, only step 2 applies: the note is the sender's, and a shop's name usually means a refund.
+
+- **When it runs:** at the end of every reconciliation pass (D-036), so after each log, edit, restore, screenshot and import, and before each review card. That covers every source in one place, and one answer also files the payee's other waiting entries.
+- **Memory has no table.** It is read from the ledger each time, so an edit, an undo or a moved category corrects it by itself, and there is nothing to prune. Only the last 5 answers count, so it doesn't grow with the ledger.
+- **It learns from the owner only.** `category_guesses` keeps one row per guessed entry with its outcome (`open`, `confirmed`, `corrected`). A guess counts as an answer only once the owner has confirmed or corrected it.
+- **Once per entry.** An entry is guessed at most once. After that, only the owner changes its category.
+- **The keyword list stays small.** Code never adds to it. Local shops are covered by memory.
+- **One payee, two names:** the bank writes "SHARMA ST" with a UPI ID, Google Pay "Sharma Store" without one. When both belong to one payment with the same UPI reference, `payees.same_as_id` links them and they share their memory. The same amount and day is not enough.
+- **Review:** unconfirmed categories are the last group in `/review`, with Correct, Change, Split and Skip. Entries from before the owner started logging are filed too, but never asked about.
+- **Metrics:** `/status` and the weekly report show how many entries that arrived without a category were filed and not corrected. Typed entries that name their category are left out, so they can't make the number look better.
+
+**Why:** The note says what this payment was for, and a payee's name only what they usually sell: Blinkit with the note "makeup" is Personal care. The owner's answers come before the merchant's name, so a correction isn't undone by the next payment. Learning from its own guesses would turn one mistake into a habit.
+**Trade-off:** Merchant names are checked by the owner up to three times, because a word can mislead ("Hotel" is often a restaurant). A payee that is mixed stays that way until 5 answers in a row agree. Screenshot names without a UPI ID can stand for two people with the same name; different answers then make them mixed. A typed name isn't linked to the bank's.
+
+## D-045 · Budgets, reports and bills: worked out when due, amounts outside git (Stage 3)
+
+**Decision:** The API works out what is due each time the bot asks (D-035). Each message has a key that makes it go out once: the week, the month, the budget with its month and level, or the bill with its due date. The text's numbers are read when it is sent, not when it became due.
+
+- **Weekly report:** on the last day of the week at 20:00, up to 3 days late. **Monthly report:** on the 1st at 10:00 about the month before, up to 10 days late. Both compare spending with the period before and say how far the bank's data reaches. An empty period sends nothing.
+- **Budgets:** monthly amounts per top-level spending category. A warning at 70% used, but only when at least 15 points ahead of the month, and one message when the budget is used up. If both are true at once, only the second is sent. Split payments count by their parts.
+- **Bills:** a name, a day, days of notice, and optionally an amount and months. Still sent up to 3 days after the due date. The bot doesn't check whether a bill was paid.
+- **Files:** times and thresholds are in `config/reminders.yaml`. `config/budgets.yaml` and `config/bills.yaml` hold personal amounts, so they are git-ignored and optional, with committed examples.
+
+**Why:** 70% of the food budget on the 12th is worth a message, on the 25th it isn't. Working it out on request needs no scheduler, and a laptop that was off catches up by itself.
+**Trade-off:** Budget alerts look at the current month only; a statement imported later changes the monthly report, not an alert. If the bot crashes between sending and reporting, that message is sent again (D-035).
