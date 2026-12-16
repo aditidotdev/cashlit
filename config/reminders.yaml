@@ -1,0 +1,21 @@
+# When the bot writes on its own (DECISIONS.md D-045).
+# Loaded by apps/api/src/config/reminders.ts. Times are in the display time zone.
+# Nothing is sent during quiet_hours in ingestion.yaml; it waits until they end.
+#
+# late_days: if the laptop was off, still send it up to this many days later.
+
+# Sent on the last day of the week (week_starts_on in ledger.yaml).
+weekly_report: { enabled: true, time: "20:00", late_days: 3 }
+# Sent on the 1st, about the month before.
+monthly_report: { enabled: true, time: "10:00", late_days: 10 }
+
+# One warning and one "used up" message per category and month.
+budget_alerts:
+  # Warn from this share of the budget on...
+  warn_percent: 70
+  # ...but only if it is at least this many points ahead of the month. On the
+  # 15th of a 30-day month (50% gone), that means from 65% on: so 70% warns.
+  ahead_points: 15
+
+# The bills themselves are set in the chat with /bills.
+bills: { late_days: 3 }

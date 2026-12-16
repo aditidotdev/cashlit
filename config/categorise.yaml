@@ -1,0 +1,9 @@
+# How entries get a category without asking (DECISIONS.md D-044).
+# Loaded by apps/api/src/config/categorise.ts. The words themselves are
+# category_keywords in quicklog.yaml.
+
+payee_memory:
+  # How many of your latest answers for a payee count. If they differ, nothing is guessed.
+  look_back: 5
+  # From this many equal answers on, the category is saved without asking in /review.
+  sure_after: 3
