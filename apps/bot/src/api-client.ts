@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { currentTelegramUser } from "./user";
 
 // ---------------------------------------------------------------------------
 // Response shapes (checked with zod: the bot trusts nothing it receives)
@@ -192,10 +193,17 @@ const filingSchema = z.object({
 export type Filing = z.infer<typeof filingSchema>;
 
 const budgetSchema = z.object({
-  category: z.object({ slug: z.string(), name: z.string(), emoji: z.string() }),
+  category: z.object({
+    id: z.number().int(),
+    slug: z.string(),
+    name: z.string(),
+    emoji: z.string(),
+  }),
   spent: z.string(),
   budget: z.string(),
   percent: z.number().int(),
+  /** Spent past the budget; null until it is crossed. */
+  over: z.string().nullable(),
 });
 export type Budget = z.infer<typeof budgetSchema>;
 
@@ -237,6 +245,37 @@ const notificationSchema = z.discriminatedUnion("kind", [
 export type DueNotification = z.infer<typeof notificationSchema>;
 export type Report = Extract<DueNotification, { kind: "weekly_report" | "monthly_report" }>;
 const notificationsSchema = z.object({ notifications: z.array(notificationSchema) });
+
+const budgetsSchema = z.object({
+  month: z.object({ firstDay: DAY, lastDay: DAY }),
+  budgets: z.array(budgetSchema),
+});
+export type Budgets = z.infer<typeof budgetsSchema>;
+const removedSchema = z.object({ removed: z.boolean() });
+
+/** The owner named the bill in this chat, so the name may be shown. */
+const billSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  day: z.number().int(),
+  noticeDays: z.number().int(),
+  amountPaise: z.number().int().nullable(),
+  amount: z.string().nullable(),
+  /** 1-12; null = every month. */
+  months: z.array(z.number().int()).nullable(),
+  nextDue: DAY,
+});
+export type Bill = z.infer<typeof billSchema>;
+const billsSchema = z.object({ bills: z.array(billSchema) });
+export interface BillInput {
+  name: string;
+  day: number;
+  noticeDays: number;
+  amountPaise: number | null;
+  months: number[] | null;
+}
+/** A change the API checks: saved, or refused naming the field. */
+export type Saved<T> = { kind: "saved"; value: T } | { kind: "invalid"; field: string };
 
 const newsSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -320,6 +359,16 @@ export interface ApiClient {
   /** changed = false if the unreadable screenshot was already dealt with. */
   dismissIssue(id: string): Promise<{ changed: boolean }>;
   markNotificationSent(id: number): Promise<void>;
+  /** This month's budgets, with what is spent of each. */
+  getBudgets(): Promise<Budgets>;
+  setBudget(categoryId: number, amountPaise: number): Promise<Saved<null>>;
+  /** false if the category had no budget. */
+  removeBudget(categoryId: number): Promise<boolean>;
+  listBills(): Promise<Bill[]>;
+  addBill(bill: BillInput): Promise<Saved<Bill>>;
+  updateBill(id: string, patch: Partial<BillInput>): Promise<Saved<Bill>>;
+  removeBill(id: string): Promise<Bill>;
+  restoreBill(id: string): Promise<Bill>;
 }
 
 /** Any failure talking to the API. `code` is the API's error code (e.g. "not_found", "deleted"). */
@@ -342,8 +391,11 @@ export function createApiClient(opts: {
   token: string;
   timeoutMs?: number;
   fetchFn?: typeof fetch;
+  /** Tests only: a fixed user instead of the update's sender. */
+  telegramUser?: () => number;
 }): ApiClient {
   const fetchFn = opts.fetchFn ?? fetch;
+  const telegramUser = opts.telegramUser ?? currentTelegramUser;
   const base = opts.baseUrl.replace(/\/+$/, "");
 
   /** Sends a request; returns status and parsed JSON. Never includes the body in errors. */
@@ -356,6 +408,8 @@ export function createApiClient(opts: {
       authorization: `Bearer ${opts.token}`,
       accept: "application/json",
       "x-cashlit-actor": "bot",
+      // Whose data this is: the API answers for this user only (D-047). Throws if none.
+      "x-cashlit-user": String(telegramUser()),
     };
     // Only send content-type with a body: Fastify rejects an empty JSON body.
     if (body !== undefined) headers["content-type"] = "application/json";
@@ -400,6 +454,26 @@ export function createApiClient(opts: {
     return parsed.data;
   }
 
+  /** A write the API may refuse as invalid: that comes back as a value, not an error. */
+  async function submit<T>(
+    method: Method,
+    path: string,
+    schema: z.ZodType<T>,
+    body: unknown,
+  ): Promise<Saved<T>> {
+    const { status, json } = await send(method, path, body);
+    if (status >= 200 && status < 300) {
+      const p = schema.safeParse(json);
+      if (p.success) return { kind: "saved", value: p.data };
+    }
+    const err = errorBodySchema.safeParse(json);
+    if (status === 400 && err.success && err.data.error === "invalid") {
+      return { kind: "invalid", field: err.data.field ?? "body" };
+    }
+    throw new ApiError(`API returned ${status}`, status, err.success ? err.data.error : undefined);
+  }
+
+  const billPath = (id: string) => `/v1/bills/${encodeURIComponent(id)}`;
   const txPath = (id: string) => `/v1/transactions/${encodeURIComponent(id)}`;
 
   return {
@@ -499,5 +573,17 @@ export function createApiClient(opts: {
     markNotificationSent: async (id) => {
       await request("POST", `/v1/notifications/${id}/sent`, okSchema);
     },
+    getBudgets: () => request("GET", "/v1/budgets", budgetsSchema),
+    async setBudget(categoryId, amountPaise) {
+      const r = await submit("PUT", `/v1/budgets/${categoryId}`, z.unknown(), { amountPaise });
+      return r.kind === "saved" ? { kind: "saved", value: null } : r;
+    },
+    removeBudget: async (categoryId) =>
+      (await request("DELETE", `/v1/budgets/${categoryId}`, removedSchema)).removed,
+    listBills: async () => (await request("GET", "/v1/bills", billsSchema)).bills,
+    addBill: (bill) => submit("POST", "/v1/bills", billSchema, bill),
+    updateBill: (id, patch) => submit("PATCH", billPath(id), billSchema, patch),
+    removeBill: (id) => request("DELETE", billPath(id), billSchema),
+    restoreBill: (id) => request("POST", `${billPath(id)}/restore`, billSchema),
   };
 }

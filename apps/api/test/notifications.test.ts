@@ -10,8 +10,11 @@ import {
   fakeIngestDeps,
   fakeLedgerDeps,
   fakeNotificationDeps,
+  fakePlansDeps,
   fakeReconcileDeps,
+  fakeUsers,
   NOW,
+  USER_HEADER,
 } from "./helpers/fake-ledger";
 
 const IST = "Asia/Kolkata";
@@ -74,7 +77,7 @@ it("the config refuses a time that doesn't exist", () => {
 
 describe("routes", () => {
   const TOKEN = "t".repeat(64);
-  const headers = { authorization: `Bearer ${TOKEN}` };
+  const headers = { authorization: `Bearer ${TOKEN}`, ...USER_HEADER };
   function setup() {
     const deps = fakeNotificationDeps();
     const app = buildApp({
@@ -83,12 +86,14 @@ describe("routes", () => {
         destination: new Writable({ write: (_c, _e, cb) => cb() }),
       }),
       internalToken: TOKEN,
+      users: fakeUsers(),
       statusRepo: { getStatus: async () => ({ schemaVersion: "3", dbTime: NOW }) },
       ledger: fakeLedgerDeps(),
       exports: fakeExportDeps(),
       reconcile: fakeReconcileDeps(),
       notifications: deps,
       ingest: fakeIngestDeps(),
+      plans: fakePlansDeps(),
     });
     return { app, ...deps };
   }

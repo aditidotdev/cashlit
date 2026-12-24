@@ -1,14 +1,22 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadAppConfig } from "../src/config";
 import { createCipher } from "../src/crypto";
 import type { Db } from "../src/db/client";
-import { ingestionIssues, notifications, reviewItems } from "../src/db/schema";
+import {
+  bills,
+  budgets,
+  categories,
+  ingestionIssues,
+  notifications,
+  reviewItems,
+} from "../src/db/schema";
 import { databaseName, ledgerCounts, purgeLedger } from "../src/ledger/purge";
 import { createLedgerRepo } from "../src/ledger/repo";
 import { syncReferenceData } from "../src/ledger/sync";
 import { createSettingsRepo } from "../src/settings";
 import { seedStatement } from "./helpers/statements";
-import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
+import { ME, openTestDb, resetLedger, testDbUrl, USER_A } from "./helpers/test-db";
 
 describe("databaseName", () => {
   it("reads the name from the URL", () => {
@@ -34,7 +42,7 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
   });
 
   it("counts, then empties ledger, payees, statements, audit and settings but keeps categories", async () => {
-    const repo = createLedgerRepo(conn.db, cipher, config);
+    const repo = createLedgerRepo(conn.db, cipher, config, ME);
     const { transaction } = await repo.create(
       {
         amountPaise: 25_000,
@@ -50,19 +58,32 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
       },
       "api",
     );
-    await createSettingsRepo(conn.db, cipher).setExportEmail("a@b.in", "bot");
+    await createSettingsRepo(conn.db, cipher, ME).setExportEmail("a@b.in", "bot");
 
     const { line } = await seedStatement(conn.db, { transactionId: transaction.id });
-    await conn.db
-      .insert(reviewItems)
-      .values({ kind: "confirm_match", transactionId: transaction.id, lineId: line.id });
+    await conn.db.insert(reviewItems).values({
+      userId: USER_A.id,
+      kind: "confirm_match",
+      transactionId: transaction.id,
+      lineId: line.id,
+    });
     await conn.db.insert(ingestionIssues).values({
+      userId: USER_A.id,
       source: "screenshot",
       reason: "unreadable",
       contentKey: "x",
       fieldsEnc: "v1.x.x.x",
     });
-    await conn.db.insert(notifications).values({ kind: "statement_stale", dedupeKey: "x" });
+    await conn.db
+      .insert(notifications)
+      .values({ userId: USER_A.id, kind: "statement_stale", dedupeKey: "x" });
+    await conn.db
+      .insert(bills)
+      .values({ userId: USER_A.id, nameEnc: "v1.x.x.x", day: 5, noticeDays: 1 });
+    const [top] = await conn.db.select().from(categories).where(eq(categories.slug, "eating_out"));
+    await conn.db
+      .insert(budgets)
+      .values({ userId: USER_A.id, categoryId: top?.id as number, amountPaise: 100 });
 
     expect(await ledgerCounts(conn.db)).toEqual({
       transactions: 1,
@@ -76,6 +97,8 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
       notifications: 1,
       audit_log: 2,
       user_settings: 1,
+      budgets: 1,
+      bills: 1,
     });
     await purgeLedger(conn.db);
     expect(await ledgerCounts(conn.db)).toEqual({
@@ -90,6 +113,8 @@ describe.skipIf(!testDbUrl)("purge (Postgres)", () => {
       notifications: 0,
       audit_log: 0,
       user_settings: 0,
+      budgets: 0,
+      bills: 0,
     });
     expect((await repo.listCategories()).length).toBeGreaterThan(0);
   });

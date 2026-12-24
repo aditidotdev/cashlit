@@ -15,14 +15,19 @@ import { createReconciler } from "../src/reconcile";
 import { createReconcileQueries } from "../src/reconcile/queries";
 import { createSettingsRepo } from "../src/settings";
 import { createStatusRepo } from "../src/status";
+import { createUsersRepo, requestUser } from "../src/users";
 import { bankAccount } from "./helpers/bank-file";
-import { fakeIngestDeps } from "./helpers/fake-ledger";
+import { fakeIngestDeps, fakePlansDeps } from "./helpers/fake-ledger";
 import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
 
 // The whole path with no fakes: HTTP → validation → parser → repo → Postgres (test DB).
 describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
   const TOKEN = "t".repeat(64);
-  const headers = { authorization: `Bearer ${TOKEN}`, "x-cashlit-actor": "bot" };
+  const headers = {
+    authorization: `Bearer ${TOKEN}`,
+    "x-cashlit-actor": "bot",
+    "x-cashlit-user": "111",
+  };
   const NOW = new Date("2026-12-13T08:30:00Z"); // Sun 13 Dec 2026, 14:00 IST
   const config = loadAppConfig();
   let conn: { db: Db; close: () => Promise<void> };
@@ -43,20 +48,22 @@ describe.skipIf(!testDbUrl)("API end to end (Postgres)", () => {
         destination: new Writable({ write: (_c, _e, cb) => cb() }),
       }),
       internalToken: TOKEN,
+      users: createUsersRepo(conn.db),
       statusRepo: createStatusRepo(conn.db),
       ledger: {
-        repo: createLedgerRepo(conn.db, cipher, config),
+        repo: createLedgerRepo(conn.db, cipher, config, requestUser),
         config,
         parseQuickLog: createQuickLogParser(config),
         now: () => NOW,
       },
-      exports: { settings: createSettingsRepo(conn.db, cipher), mailer },
+      exports: { settings: createSettingsRepo(conn.db, cipher, requestUser), mailer },
       reconcile: {
-        reconciler: createReconciler(conn.db, cipher, config),
-        queries: createReconcileQueries(conn.db, cipher, config),
+        reconciler: createReconciler(conn.db, cipher, config, requestUser),
+        queries: createReconcileQueries(conn.db, cipher, config, requestUser),
       },
-      notifications: { notifier: createNotifier(conn.db, cipher, config) },
+      notifications: { notifier: createNotifier(conn.db, cipher, config, requestUser) },
       ingest: fakeIngestDeps(),
+      plans: fakePlansDeps(),
     });
   });
   afterAll(async () => {

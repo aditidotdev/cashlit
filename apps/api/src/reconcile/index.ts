@@ -5,6 +5,7 @@ import type { FieldCipher } from "../crypto";
 import type { Db } from "../db/client";
 import { reviewItems, statementLines } from "../db/schema";
 import { type Actor, LedgerError, type TransactionView } from "../ledger/repo";
+import type { UserScope } from "../users";
 import {
   checkStatement,
   lineIdentities,
@@ -94,7 +95,13 @@ function checkOverlap(
   }
 }
 
-export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig): Reconciler {
+/** Works for `user` only (D-047): their statements, entries and questions. */
+export function createReconciler(
+  db: Db,
+  cipher: FieldCipher,
+  config: AppConfig,
+  user: UserScope,
+): Reconciler {
   const rules = config.reconcile;
   const tz = config.ledger.display_timezone;
 
@@ -103,7 +110,7 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
       checkStatement(s, rules, dayOf(now, tz));
 
       const run = db.transaction(async (tx) => {
-        const store = createStore(tx, cipher, config, actor);
+        const store = createStore(tx, cipher, config, actor, user);
         await store.lock();
         const account = await store.accountId();
 
@@ -121,6 +128,7 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
           .from(statementLines)
           .where(
             and(
+              eq(statementLines.userId, user()),
               eq(statementLines.accountId, account),
               gte(statementLines.txnDate, s.periodStart),
               lte(statementLines.txnDate, s.periodEnd),
@@ -191,6 +199,7 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
           }
           await tx.insert(statementLines).values({
             id,
+            userId: user(),
             importId,
             accountId: account,
             lineKey: key,
@@ -207,6 +216,7 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
           if (entryId) await store.closeAnswered(entryId);
           if (outcome === "held") {
             await tx.insert(reviewItems).values({
+              userId: user(),
               kind: "confirm_match",
               transactionId: entryId as string,
               lineId: id,
@@ -241,7 +251,7 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
 
     async settle() {
       return db.transaction(async (tx) => {
-        const store = createStore(tx, cipher, config, "system");
+        const store = createStore(tx, cipher, config, "system", user);
         // Waiting for an import could outlast the bot's timeout, and the change is saved already.
         if (!(await store.tryLock())) return 0;
         return store.settle(await store.accountId());
@@ -250,11 +260,14 @@ export function createReconciler(db: Db, cipher: FieldCipher, config: AppConfig)
 
     async resolve(reviewId, answer, actor) {
       return db.transaction(async (tx) => {
-        const store = createStore(tx, cipher, config, actor);
+        const store = createStore(tx, cipher, config, actor, user);
         await store.lock();
         const account = await store.accountId();
         await store.settle(account);
-        const [item] = await tx.select().from(reviewItems).where(eq(reviewItems.id, reviewId));
+        const [item] = await tx
+          .select()
+          .from(reviewItems)
+          .where(and(eq(reviewItems.userId, user()), eq(reviewItems.id, reviewId)));
         // Already answered (a second tap, or settled by an edit): nothing left to do.
         if (!item) throw new LedgerError("not_found");
         const entry = async () => {

@@ -3,10 +3,12 @@ import { createLogger } from "@cashlit/shared";
 import type { Bot } from "grammy";
 import type { Update } from "grammy/types";
 import { vi } from "vitest";
-import type { ApiClient, Category, Transaction } from "../src/api-client";
+import type { ApiClient, Bill, Category, Transaction } from "../src/api-client";
 import { createBot } from "../src/bot";
 
 export const OWNER = 111111111;
+/** A second allowed user (D-047). */
+export const BROTHER = 333333333;
 export const STRANGER = 222222222;
 export const TOKEN = "123456789:AAFakeFakeFakeFakeFakeFakeFakeFake12";
 export const NOW = new Date("2026-12-13T08:30:00Z"); // Sun 13 Dec 2026, 14:00 IST
@@ -61,6 +63,24 @@ export function tx(over: Partial<Transaction> = {}): Transaction {
 }
 
 export const NO_FILING = { arrived: 0, filed: 0, guessed: 0, corrected: 0 };
+export const NO_BUDGETS = { month: { firstDay: "2026-12-01", lastDay: "2026-12-31" }, budgets: [] };
+export const BILL_ID = "b1b1b1b1-0000-4000-8000-000000000001";
+
+/** A bill as the API returns it. */
+export function bill(over: Partial<Bill> = {}): Bill {
+  const amountPaise = over.amountPaise ?? null;
+  return {
+    id: BILL_ID,
+    name: "Rent",
+    day: 5,
+    noticeDays: 2,
+    months: null,
+    nextDue: "2027-01-05",
+    ...over,
+    amountPaise,
+    amount: amountPaise === null ? null : `₹${amountPaise / 100}`,
+  };
+}
 
 /** An ApiClient whose methods are vi.fn() with happy-path defaults; overrides are spied too. */
 export function fakeApi(over: Partial<ApiClient> = {}) {
@@ -129,6 +149,17 @@ export function fakeApi(over: Partial<ApiClient> = {}) {
     getScreenshotNews: vi.fn<ApiClient["getScreenshotNews"]>(async () => []),
     dismissIssue: vi.fn<ApiClient["dismissIssue"]>(async () => ({ changed: true })),
     markNotificationSent: vi.fn<ApiClient["markNotificationSent"]>(async () => {}),
+    getBudgets: vi.fn<ApiClient["getBudgets"]>(async () => NO_BUDGETS),
+    setBudget: vi.fn<ApiClient["setBudget"]>(async () => ({ kind: "saved", value: null })),
+    removeBudget: vi.fn<ApiClient["removeBudget"]>(async () => true),
+    listBills: vi.fn<ApiClient["listBills"]>(async () => []),
+    addBill: vi.fn<ApiClient["addBill"]>(async (b) => ({ kind: "saved", value: bill(b) })),
+    updateBill: vi.fn<ApiClient["updateBill"]>(async (id, p) => ({
+      kind: "saved",
+      value: bill({ ...p, id }),
+    })),
+    removeBill: vi.fn<ApiClient["removeBill"]>(async (id) => bill({ id })),
+    restoreBill: vi.fn<ApiClient["restoreBill"]>(async (id) => bill({ id })),
     ...(spied as Record<string, never>),
   };
 }
@@ -151,7 +182,7 @@ export function setup(api: ApiClient = fakeApi(), clock: { now: Date } = { now: 
   });
   const bot = createBot({
     token: TOKEN,
-    ownerId: OWNER,
+    allowedIds: [OWNER, BROTHER],
     api,
     logger,
     hashKey: "k".repeat(32),

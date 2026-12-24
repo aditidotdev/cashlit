@@ -33,10 +33,12 @@ const newsDto = (n: InstantNotification) =>
       }
     : { ...n, transaction: transactionDto(n.transaction) };
 
-const budgetDto = (b: BudgetStatus) => ({
+/** Formatted amounts; `over` is what was spent past the budget, null until it is crossed. */
+export const budgetDto = <T extends BudgetStatus>(b: T) => ({
   ...b,
   spent: formatPaise(b.spentPaise),
   budget: formatPaise(b.budgetPaise),
+  over: b.spentPaise > b.budgetPaise ? formatPaise(b.spentPaise - b.budgetPaise) : null,
 });
 
 /** Categories, totals, dates and the owner's own bill names: Telegram stores what the bot sends. */

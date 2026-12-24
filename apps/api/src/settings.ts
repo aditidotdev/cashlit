@@ -1,8 +1,9 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { FieldCipher } from "./crypto";
 import type { Db } from "./db/client";
 import { auditLog, userSettings } from "./db/schema";
 import type { Actor } from "./ledger/repo";
+import type { UserScope } from "./users";
 
 /**
  * Small encrypted settings store. Today it holds one value: where /export
@@ -24,33 +25,33 @@ export function maskEmail(email: string): string {
   return `${email[0]}***${email.slice(at)}`;
 }
 
-export function createSettingsRepo(db: Db, cipher: FieldCipher): SettingsRepo {
+/** `user`'s settings only (D-047). */
+export function createSettingsRepo(db: Db, cipher: FieldCipher, user: UserScope): SettingsRepo {
+  const exportEmail = () =>
+    and(eq(userSettings.userId, user()), eq(userSettings.key, EXPORT_EMAIL));
   return {
     async getExportEmail() {
       const [row] = await db
         .select({ valueEnc: userSettings.valueEnc })
         .from(userSettings)
-        .where(eq(userSettings.key, EXPORT_EMAIL));
+        .where(exportEmail());
       return row ? cipher.decrypt(row.valueEnc, PURPOSE) : null;
     },
 
     async setExportEmail(email, actor) {
       await db.transaction(async (tx) => {
-        const [before] = await tx
-          .select()
-          .from(userSettings)
-          .where(eq(userSettings.key, EXPORT_EMAIL))
-          .for("update");
+        const [before] = await tx.select().from(userSettings).where(exportEmail()).for("update");
         const [after] = await tx
           .insert(userSettings)
-          .values({ key: EXPORT_EMAIL, valueEnc: cipher.encrypt(email, PURPOSE) })
+          .values({ userId: user(), key: EXPORT_EMAIL, valueEnc: cipher.encrypt(email, PURPOSE) })
           .onConflictDoUpdate({
-            target: userSettings.key,
+            target: [userSettings.userId, userSettings.key],
             set: { valueEnc: sql`excluded.value_enc`, updatedAt: sql`now()` },
           })
           .returning();
         // Audit holds ciphertext only, like every other audit entry.
         await tx.insert(auditLog).values({
+          userId: user(),
           entityType: "setting",
           entityId: EXPORT_EMAIL,
           action: before ? "update" : "create",

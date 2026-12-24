@@ -1,8 +1,9 @@
 /**
  * Laptop only: imports a bank statement.
  *
- *   npm run statement:import -- data/inbox/FILE.xlsx [--keep]
+ *   npm run statement:import -- --user LABEL data/inbox/FILE.xlsx [--keep]
  *
+ * LABEL is whose statement it is (`npm run users -- list`).
  * Reads the file here, shows what would happen, and asks. On "y" everything is
  * saved in one step and the file is deleted (--keep leaves it). On "n" or any
  * error nothing is saved and the file stays. The API must be running.
@@ -15,8 +16,10 @@ import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { loadDotEnv, parseEnv, repoRoot } from "@cashlit/shared";
 import { z } from "zod";
+import { createDb } from "../apps/api/src/db/client";
 import type { ImportReport, StatementInput } from "../apps/api/src/reconcile";
 import { previewText, rejectionText } from "../apps/api/src/reconcile/preview";
+import { createUsersRepo } from "../apps/api/src/users";
 
 /** A message for the user; nothing else is printed for it. */
 class Stop extends Error {}
@@ -114,6 +117,7 @@ async function readStatement(file: string): Promise<StatementInput> {
 
 async function send(
   env: { API_BASE_URL: string; API_INTERNAL_TOKEN: string },
+  telegramId: number,
   statement: StatementInput,
   dryRun: boolean,
 ): Promise<ImportReport> {
@@ -126,6 +130,7 @@ async function send(
         authorization: `Bearer ${env.API_INTERNAL_TOKEN}`,
         "content-type": "application/json",
         "x-cashlit-actor": "script",
+        "x-cashlit-user": String(telegramId),
       },
       body: JSON.stringify({ dryRun, statement }),
       signal: AbortSignal.timeout(API_TIMEOUT_MS),
@@ -149,12 +154,29 @@ async function send(
   throw new Stop(`The API refused the statement: ${String(body?.error ?? res.status)}${field}.`);
 }
 
+/** The API is told whose statement it is by Telegram ID, like a message from the bot. */
+async function telegramIdOf(databaseUrl: string, label: string): Promise<number> {
+  const { db, close } = createDb(databaseUrl, { max: 1 });
+  try {
+    const user = await createUsersRepo(db).byLabel(label);
+    if (!user) throw new Stop(`No user "${label}". See: npm run users -- list`);
+    if (user.disabled) throw new Stop(`User "${label}" is turned off.`);
+    if (user.telegramId === null)
+      throw new Stop(`User "${label}" has no Telegram ID yet. See: npm run users -- claim`);
+    return user.telegramId;
+  } finally {
+    await close();
+  }
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const keep = args.includes("--keep");
-  const files = args.filter((a) => a !== "--keep");
-  if (files.length !== 1 || files[0]?.startsWith("-")) {
-    throw new Stop("Usage: npm run statement:import -- data/inbox/FILE.xlsx [--keep]");
+  const at = args.indexOf("--user");
+  const label = at >= 0 ? args[at + 1] : undefined;
+  const files = args.filter((a, i) => a !== "--keep" && i !== at && i !== at + 1);
+  if (label === undefined || files.length !== 1 || files[0]?.startsWith("-")) {
+    throw new Stop("Usage: npm run statement:import -- --user LABEL data/inbox/FILE.xlsx [--keep]");
   }
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     throw new Stop("statement:import must be run by hand in a terminal. Nothing was saved.");
@@ -164,13 +186,15 @@ async function main(): Promise<void> {
     z.object({
       API_BASE_URL: z.url().default("http://127.0.0.1:3000"),
       API_INTERNAL_TOKEN: z.string().min(32),
+      DATABASE_URL: z.string().min(1),
     }),
   );
+  const telegramId = await telegramIdOf(env.DATABASE_URL, label);
   // npm runs scripts from the repo root; INIT_CWD is where the command was typed.
   const file = resolve(process.env.INIT_CWD ?? ".", files[0] as string);
 
   const statement = await readStatement(file);
-  const preview = await send(env, statement, true);
+  const preview = await send(env, telegramId, statement, true);
   console.log(`\n${previewText(preview, statement.lines)}\n`);
 
   const afterwards = keep ? "The file is kept." : "The file is deleted afterwards.";
@@ -179,7 +203,7 @@ async function main(): Promise<void> {
     console.log("Nothing was saved. The file is still there.");
     return;
   }
-  const { counts } = await send(env, statement, false);
+  const { counts } = await send(env, telegramId, statement, false);
   console.log(
     `Imported: ${counts.matched} matched, ${counts.added} added, ${counts.held} to confirm.`,
   );

@@ -1,7 +1,9 @@
 import { formatIST } from "@cashlit/shared";
 import {
   type ApiStatus,
+  type Bill,
   type Budget,
+  type Budgets,
   type DueNotification,
   type Filing,
   isGuess,
@@ -18,6 +20,7 @@ import {
   type UnreadScreenshot,
 } from "./api-client";
 import type { EditField } from "./callback-data";
+import type { BillStep } from "./pending";
 
 /**
  * Everything the bot says. Plain text only (no Markdown/HTML), so nothing the
@@ -156,6 +159,8 @@ export const HELP_REPLY = [
   "✏️ Edit changes category, amount, method, note, date or in/out, or splits it over categories",
   "🏷️ Pick category appears when I couldn't guess one",
   "",
+  "/budgets sets a monthly budget per category; I warn you when one runs ahead of the month.",
+  "/bills lists bills to remind you of, a few days before each is due.",
   "/review asks about payments without a category, categories I guessed, and anything your bank statement left open.",
   "/status shows how far your statements reach and how much I file by myself.",
   "/export emails you a CSV of everything.",
@@ -538,8 +543,9 @@ function filingLine({ arrived, filed, corrected }: Filing): string {
   return `🤖 I filed ${filed} of ${entries(arrived)} myself (${percent}%)${corrected > 0 ? `, ${corrected} corrected` : ""}`;
 }
 
-const budgetLine = ({ category, spent, budget, percent }: Budget): string =>
-  `${percent >= 100 ? "🔴" : "•"} ${category.emoji} ${category.name}: ${spent} of ${budget} (${percent}%)`;
+/** Under budget: the share used. Crossed: how much was spent past it. */
+const budgetLine = ({ category, spent, budget, percent, over }: Budget): string =>
+  `${percent >= 100 ? "🔴" : "•"} ${category.emoji} ${category.name}: ${spent} of ${budget} (${over ? `${over} over` : `${percent}%`})`;
 
 /** The weekly summary and the monthly report. Categories and totals only. */
 function reportText(r: Report): string {
@@ -613,3 +619,92 @@ export function reminderText(r: DueNotification): string {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// /budgets and /bills (D-046). Bill names are the owner's own words, typed here.
+// ---------------------------------------------------------------------------
+
+export function budgetsText({ month, budgets }: Budgets): string {
+  if (budgets.length === 0) {
+    return [
+      "💰 No budgets yet.",
+      "Add one per category: I tell you when spending runs ahead of the month, and when it's used up.",
+    ].join("\n");
+  }
+  return [
+    `💰 Budgets, ${calMonth.format(asDate(month.firstDay))}`,
+    ...budgets.map(budgetLine),
+  ].join("\n");
+}
+
+export const BUDGET_PICK_PROMPT = "Which category? Its sub-categories count towards it.";
+export const NO_CATEGORY_LEFT = "Every category already has a budget. Tap ✏️ to change one.";
+
+export const budgetAmountPrompt = (label: string, hasBudget: boolean): string =>
+  [
+    `How much a month for ${label}? For example 5000 or 5k.`,
+    hasBudget ? "0 removes the budget. /cancel to stop." : "/cancel to stop.",
+  ].join("\n");
+
+export const BUDGET_AMOUNT_RETRY =
+  "Send an amount like 5000 or 5k (0 removes the budget), or /cancel.";
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const monthShort = (m: number): string => MONTHS[m - 1] ?? "?";
+
+const ordinal = (n: number): string => {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  return `${n}${["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+};
+
+/** "the 5th of every month" / "the last day of Mar and Sep". */
+export function billWhen({ day, months }: Pick<Bill, "day" | "months">): string {
+  const which = day === 31 ? "the last day" : `the ${ordinal(day)}`;
+  const of = months === null ? "every month" : months.map(monthShort).join(", ");
+  return `${which} of ${of}`;
+}
+
+export const noticeLabel = (days: number): string =>
+  days === 0 ? "on the day" : days === 1 ? "1 day before" : `${days} days before`;
+
+export function billLine(b: Bill): string {
+  const amount = b.amount ? `, ${b.amount}` : "";
+  return `🧾 ${b.name}${amount}: ${billWhen(b)}. Reminder ${noticeLabel(b.noticeDays)}. Next: ${calDay.format(asDate(b.nextDue))}`;
+}
+
+export function billsText(bills: Bill[], removed?: Bill): string {
+  const lines =
+    bills.length === 0
+      ? ["🧾 No bills yet. Add one and I remind you a few days before it's due."]
+      : ["🧾 Bills", ...bills.map(billLine)];
+  if (removed) lines.push("", `Removed ${removed.name}.`);
+  return lines.join("\n");
+}
+
+/** What each step of adding or changing a bill asks. */
+export const BILL_PROMPTS: Record<BillStep, string> = {
+  name: "What is the bill called? For example Rent or Phone. Leave out account and card numbers.",
+  day: "Which day of the month is it due? 1 to 31 (31 means the last day of the month).",
+  notice: "How many days before should I remind you?",
+  amount: "How much is it? For example 1500. Tap ⏭️ if it changes every time.",
+  months: "Which months? Tap the months, then ✅ Done. Or tap Every month.",
+};
+
+export const BILL_RETRY: Record<BillStep, string> = {
+  name: "Send a name of up to 40 characters, without long numbers, or /cancel.",
+  day: "Send a day from 1 to 31, or /cancel.",
+  notice: "Tap one of the buttons above, or send a number of days from 0 to 20. /cancel to stop.",
+  amount: "Send an amount like 1500, - for no fixed amount, or /cancel.",
+  months: "Tap the months above, then ✅ Done. /cancel to stop.",
+};
+
+export const BILL_STEP_OVER = "That step is over. /bills to start again.";
+export const PLAN_SAVE_FAILED = "I couldn't save that ⚠️ Send it again, or /cancel.";
+
+export const PLAN_TOAST = {
+  billGone: "That bill no longer exists",
+  billRemoved: "That bill was removed. /bills shows the others.",
+  removed: "Removed 🗑️",
+  restored: "Restored ✅",
+} as const;

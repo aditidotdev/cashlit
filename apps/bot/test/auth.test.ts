@@ -26,7 +26,7 @@ describe("bot owner-only access", () => {
     expect(raw).not.toContain(String(STRANGER));
     expect(raw).not.toContain("Someone");
     expect(raw).not.toContain("chai");
-    expect(logs[0]).toMatchObject({ event: "unauthorized_update", reason: "not_owner" });
+    expect(logs[0]).toMatchObject({ event: "unauthorized_update", reason: "not_allowed" });
     expect(String(logs[0]?.fromHash)).toMatch(/^[0-9a-f]{12}$/);
   });
 

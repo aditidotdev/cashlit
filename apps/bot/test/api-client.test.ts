@@ -15,6 +15,7 @@ describe("api client", () => {
   it("sends the bearer token and parses /v1/status", async () => {
     const seen: { url?: string; auth?: string } = {};
     const api = createApiClient({
+      telegramUser: () => 111,
       baseUrl: "http://127.0.0.1:3000/",
       token: "secret-token",
       fetchFn: fakeFetch(200, body, seen),
@@ -25,12 +26,18 @@ describe("api client", () => {
   });
 
   it("throws ApiError on a non-2xx response", async () => {
-    const api = createApiClient({ baseUrl: "http://x", token: "t", fetchFn: fakeFetch(401, {}) });
+    const api = createApiClient({
+      telegramUser: () => 111,
+      baseUrl: "http://x",
+      token: "t",
+      fetchFn: fakeFetch(401, {}),
+    });
     await expect(api.getStatus()).rejects.toMatchObject({ name: "ApiError", statusCode: 401 });
   });
 
   it("throws ApiError on an unexpected body", async () => {
     const api = createApiClient({
+      telegramUser: () => 111,
       baseUrl: "http://x",
       token: "t",
       fetchFn: fakeFetch(200, { status: "weird" }),
@@ -40,6 +47,7 @@ describe("api client", () => {
 
   it("throws ApiError when the API is unreachable, without leaking details", async () => {
     const api = createApiClient({
+      telegramUser: () => 111,
       baseUrl: "http://x",
       token: "t",
       fetchFn: (async () => {
@@ -89,7 +97,10 @@ describe("api client: ledger calls", () => {
       });
       return new Response(JSON.stringify(json), { status });
     }) as unknown as typeof fetch;
-    return { seen, api: createApiClient({ baseUrl: "http://api", token: "t", fetchFn }) };
+    return {
+      seen,
+      api: createApiClient({ telegramUser: () => 111, baseUrl: "http://api", token: "t", fetchFn }),
+    };
   }
 
   it("quickLog posts text + clientRef as the bot and returns the saved entry", async () => {
@@ -205,6 +216,7 @@ describe("api client: summary", () => {
       count: 0,
     };
     const api = createApiClient({
+      telegramUser: () => 111,
       baseUrl: "http://api",
       token: "t",
       fetchFn: (async (u: string) => {

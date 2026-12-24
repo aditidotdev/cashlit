@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { Db } from "../../src/db/client";
 import { accounts, statementImports, statementLines } from "../../src/db/schema";
+import { USER_A } from "./test-db";
 
 /** One import with one line, matched to `transactionId` unless overridden. Needs synced accounts. */
 export async function seedStatement(
@@ -17,6 +18,7 @@ export async function seedStatement(
   const [imported] = await db
     .insert(statementImports)
     .values({
+      userId: USER_A.id,
       accountId,
       accountLast4Enc: "v1.x.x.x",
       periodStart: "2026-12-01",
@@ -33,6 +35,7 @@ export async function seedStatement(
   const [row] = await db
     .insert(statementLines)
     .values({
+      userId: USER_A.id,
       importId: imported.id,
       accountId,
       lineKey: randomUUID(),

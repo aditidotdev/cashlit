@@ -7,7 +7,7 @@ import { syncReferenceData } from "../src/ledger/sync";
 import { createNotifier, type Notifier } from "../src/notifications";
 import { createReconciler, type Reconciler } from "../src/reconcile";
 import { bankAccount } from "./helpers/bank-file";
-import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
+import { ME, openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
 
 describe.skipIf(!testDbUrl)("reminders (Postgres)", () => {
   const cipher = createCipher({ dataKey: "a1".repeat(32), indexKey: "b2".repeat(32) });
@@ -30,8 +30,8 @@ describe.skipIf(!testDbUrl)("reminders (Postgres)", () => {
 
   beforeAll(async () => {
     conn = await openTestDb();
-    notifier = createNotifier(conn.db, cipher, config);
-    reconciler = createReconciler(conn.db, cipher, config);
+    notifier = createNotifier(conn.db, cipher, config, ME);
+    reconciler = createReconciler(conn.db, cipher, config, ME);
   });
   afterAll(async () => conn?.close());
   beforeEach(async () => {

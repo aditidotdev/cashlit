@@ -3,15 +3,14 @@ import type { IngestResult, ScreenshotIngest } from "../ingest/screenshot";
 import { type App, actorOf, idParams, parse, ValidationError } from "./http";
 
 /**
- * The one route the phone can reach through Tailscale (D-042). It has its own
- * token, checked in app.ts before the body is read. `tailscale serve` may add a
+ * The one route the phone can reach through Tailscale (D-042). Each user has
+ * their own token, checked in app.ts before the body is read (D-047). `tailscale serve` may add a
  * slash at the end, so both spellings exist.
  */
 const PATH = "/v1/ingest/screenshot";
 export const INGEST_PATHS: readonly string[] = [PATH, `${PATH}/`];
 
 export interface IngestRouteDeps {
-  token: string;
   screenshots: ScreenshotIngest;
 }
 

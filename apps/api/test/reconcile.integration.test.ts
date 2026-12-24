@@ -29,7 +29,7 @@ import {
 } from "../src/reconcile";
 import { createReconcileQueries, type ReconcileQueries } from "../src/reconcile/queries";
 import { bankAccount } from "./helpers/bank-file";
-import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
+import { ME, openTestDb, resetLedger, testDbUrl, USER_A, USER_B } from "./helpers/test-db";
 
 const cipher = createCipher({ dataKey: "a1".repeat(32), indexKey: "b2".repeat(32) });
 const config = loadAppConfig();
@@ -48,9 +48,9 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
   beforeAll(async () => {
     conn = await openTestDb();
     db = conn.db;
-    repo = createLedgerRepo(db, cipher, config);
-    reconciler = createReconciler(db, cipher, config);
-    queries = createReconcileQueries(db, cipher, config);
+    repo = createLedgerRepo(db, cipher, config, ME);
+    reconciler = createReconciler(db, cipher, config, ME);
+    queries = createReconcileQueries(db, cipher, config, ME);
   });
   afterAll(async () => conn?.close());
   beforeEach(async () => {
@@ -620,10 +620,19 @@ describe.skipIf(!testDbUrl)("statement import (Postgres)", () => {
       await load(file());
       await log(7, 80);
       await db.transaction(async (tx) => {
-        await tx.execute(sql`select pg_advisory_xact_lock(4201)`);
+        await tx.execute(sql`select pg_advisory_xact_lock(4201, hashtext(${USER_A.id}))`);
         expect(await reconciler.settle()).toBe(0);
       });
       expect(await reconciler.settle()).toBe(1);
+    });
+
+    it("isn't held up by another user's import (D-047)", async () => {
+      await load(file());
+      await log(7, 80);
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(4201, hashtext(${USER_B.id}))`);
+        expect(await reconciler.settle()).toBe(1);
+      });
     });
   });
 

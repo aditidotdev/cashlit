@@ -4,7 +4,7 @@ import { type AppConfig, flattenCategories, loadAppConfig } from "../src/config"
 import type { Db } from "../src/db/client";
 import { accounts, auditLog, categories, transactions } from "../src/db/schema";
 import { syncReferenceData } from "../src/ledger/sync";
-import { assertTestDatabase, openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
+import { assertTestDatabase, openTestDb, resetLedger, testDbUrl, USER_A } from "./helpers/test-db";
 
 describe("assertTestDatabase", () => {
   it("accepts only databases whose name ends in _test", () => {
@@ -38,6 +38,7 @@ describe.skipIf(!testDbUrl)("ledger schema and reference sync (Postgres)", () =>
     const [row] = await db
       .insert(transactions)
       .values({
+        userId: USER_A.id,
         amountPaise: 25_000,
         direction: "debit",
         occurredAt: new Date("2026-12-13T06:30:00Z"),
@@ -187,7 +188,13 @@ describe.skipIf(!testDbUrl)("ledger schema and reference sync (Postgres)", () =>
     it("keeps the audit log append-only", async () => {
       const [entry] = await db
         .insert(auditLog)
-        .values({ entityType: "transaction", entityId: "x", action: "create", actor: "api" })
+        .values({
+          userId: USER_A.id,
+          entityType: "transaction",
+          entityId: "x",
+          action: "create",
+          actor: "api",
+        })
         .returning();
       const update = await pgError(() =>
         db
@@ -204,9 +211,13 @@ describe.skipIf(!testDbUrl)("ledger schema and reference sync (Postgres)", () =>
 
     it("rejects unknown audit actions and actors", async () => {
       const err = await pgError(() =>
-        db
-          .insert(auditLog)
-          .values({ entityType: "transaction", entityId: "x", action: "purge", actor: "api" }),
+        db.insert(auditLog).values({
+          userId: USER_A.id,
+          entityType: "transaction",
+          entityId: "x",
+          action: "purge",
+          actor: "api",
+        }),
       );
       expect(err?.message).toMatch(/audit_log_action_check/);
     });

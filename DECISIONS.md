@@ -412,7 +412,35 @@ On money in, only step 2 applies: the note is the sender's, and a shop's name us
 - **Weekly report:** on the last day of the week at 20:00, up to 3 days late. **Monthly report:** on the 1st at 10:00 about the month before, up to 10 days late. Both compare spending with the period before and say how far the bank's data reaches. An empty period sends nothing.
 - **Budgets:** monthly amounts per top-level spending category. A warning at 70% used, but only when at least 15 points ahead of the month, and one message when the budget is used up. If both are true at once, only the second is sent. Split payments count by their parts.
 - **Bills:** a name, a day, days of notice, and optionally an amount and months. Still sent up to 3 days after the due date. The bot doesn't check whether a bill was paid.
-- **Files:** times and thresholds are in `config/reminders.yaml`. `config/budgets.yaml` and `config/bills.yaml` hold personal amounts, so they are git-ignored and optional, with committed examples.
+- **Files:** times and thresholds are in `config/reminders.yaml`. Budgets and bills were first in git-ignored YAML files; D-046 moved them into the database, set from the chat.
 
 **Why:** 70% of the food budget on the 12th is worth a message, on the 25th it isn't. Working it out on request needs no scheduler, and a laptop that was off catches up by itself.
 **Trade-off:** Budget alerts look at the current month only; a statement imported later changes the monthly report, not an alert. If the bot crashes between sending and reporting, that message is sent again (D-035).
+
+## D-046 · Budgets and bills are set in the chat and stored in the database (Stage 3, amends D-045)
+
+**Decision:** `/budgets` and `/bills` add, change and remove them from Telegram. They live in two tables, `budgets` (one row per top-level spending category) and `bills`, and the alerts and reminders read them from there.
+
+- **Storage:** amounts in paise. Bill names are encrypted like notes. Removing one sets `deleted_at`, every change is in the audit log, and a trigger blocks hard deletes. `db:purge` empties both.
+- **The YAML files:** `config/budgets.yaml` and `config/bills.yaml` are read once at API start, only into a table that has never had a row. After that they are ignored, so a removed budget never comes back. The committed examples are gone.
+- **Chat flow:** a budget is a category button, then a typed amount ("5k"); 0 removes it. A bill is five steps: name, day, days of notice (buttons), amount (or none), months (toggles). Nothing is saved before the last step, and `/cancel` drops it. Editing changes one field at a time. Removing a bill shows an undo button.
+- **Checks:** in the API, as for entries: name up to 40 characters and without 6 digits in a row (an account or card number would end up in the chat), day 1 to 31, notice 0 to 20, amount up to the ledger's limit, months 1 to 12. The bot checks the typed value first only to ask again sooner.
+- **Reminder keys:** a bill's key is its id and due date, so renaming it doesn't repeat a reminder, and moving its day gives the new day its own.
+
+**Why:** Editing a file on the laptop and restarting the API is too much friction for something that changes every few months, and the owner is usually on the phone. The database already has soft-delete, audit and encryption; a file would have none of them.
+**Trade-off:** Bill names and amounts are sent to Telegram when listed, as in the reminders (T8, T26). The YAML import is one-way: changing the file later does nothing, which the README says.
+
+## D-047 · More than one person: one bot, one database, every row has a user (Stage 3M)
+
+**Decision:** The owner's brother uses the same bot, API and database. A `users` table holds each person's Telegram ID, a short label ("me", "brother") and the hash of their phone token. Every financial table (13 of them) has a `user_id`, and every query filters on it.
+
+- **Who a request is for:** the bot sends `X-Cashlit-User: <Telegram ID>` with the internal token; the API looks the ID up and answers 403 for an unknown or turned-off user. The phone's route has no such header: each user has their own token, stored as a sha256 hash, and the token is the user. `INGEST_TOKEN` in `.env` is gone; `npm run users -- token LABEL` makes one.
+- **No query without a user:** the API sets the user once per request (AsyncLocalStorage, in a `preHandler` hook). Each module gets a `UserScope` and calls it in every query; called outside a request, it throws instead of reading everyone's rows. The bot does the same per update and per user's reminder check, and its API client refuses to send without one.
+- **The database checks too:** composite foreign keys (`(transaction_id, user_id)` → `transactions(id, user_id)`, and the same for payees, statement imports and lines) mean a part, guess, bank line or question can only point at its own user's rows. Unique keys are per user: payee name hash, message key, bank line key, notification key, budget per category, settings.
+- **Shared:** categories, accounts and config. `sbi_savings` means each person's own SBI account. Category moves at start-up cover everyone. `budgets.yaml` and `bills.yaml` seed only the oldest user (the owner).
+- **Migration 0014:** existing data gets a user row with a fixed id and the label `owner`, with no Telegram ID until `npm run users -- claim owner <ID>`. The column is added with that id as its default, which is dropped at once, so no trigger fires and new rows must say whose they are. A fresh database gets no such user.
+- **Locks:** reconciling is locked per user, so the brother's import doesn't hold up the owner's chat.
+- **Same keys:** both use the same encryption keys. The owner, as the server's admin, could read the brother's data; the brother should be told before starting.
+
+**Why:** A second copy (second bot, database and API) would separate data perfectly but doubles everything to run, update and back up, and stops at two people. One UPI payment between the brothers shows why scoping matters: it has the same UTR in both ledgers, and the old dedupe on `ref_no` would have merged them into one entry. The scope getter makes forgetting the user a crash, not a leak; the foreign keys catch the links code could get wrong.
+**Trade-off:** Postgres row-level security was planned as a third layer but is left for Stage 8: the Docker Postgres user is a superuser, which RLS doesn't apply to, so it needs a separate database role and a transaction per request. `db:purge` still empties everyone's data (TRUNCATE can't pick rows); it says so. Per-user encryption keys were not chosen (owner's call).

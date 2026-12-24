@@ -1,13 +1,15 @@
 import { InlineKeyboard } from "grammy";
 import {
+  type Bill,
+  type Budgets,
   type Category,
   needsCategory,
   type ReviewAnswer,
   type ReviewCard,
   type Transaction,
 } from "./api-client";
-import { type EditField, encode } from "./callback-data";
-import { METHODS, methodLabel, partText } from "./messages";
+import { type BillField, type EditField, encode } from "./callback-data";
+import { METHODS, methodLabel, monthShort, partText } from "./messages";
 
 /** Under a confirmation: [Undo] [Edit] (+ [Pick category]), or [Restore] once undone. */
 export function mainKeyboard(t: Transaction): InlineKeyboard {
@@ -195,4 +197,87 @@ export function methodKeyboard(txId: string, current: string): InlineKeyboard {
     encode({ type: "setMethod", txId, method: m }),
   ]);
   return grid(new InlineKeyboard(), buttons).text("⬅️ Back", encode({ type: "edit", txId }));
+}
+
+/** Under /budgets: change any budget, or add one. */
+export function budgetsKeyboard({ budgets }: Budgets): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  grid(
+    kb,
+    budgets.map(({ category: c }) => [
+      `✏️ ${c.emoji} ${c.name}`,
+      encode({ type: "budgetPick", categoryId: c.id }),
+    ]),
+  );
+  return kb.text("➕ Add budget", encode({ type: "budgetAdd" }));
+}
+
+/** Top-level spending categories that have no budget yet. */
+export function budgetCategoryKeyboard(categories: Category[]): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  grid(
+    kb,
+    categories.map((c) => [
+      `${c.emoji} ${c.name}`,
+      encode({ type: "budgetPick", categoryId: c.id }),
+    ]),
+  );
+  return kb.text("⬅️ Back", encode({ type: "budgetList" }));
+}
+
+/** Under /bills: change or remove each bill, add one, or undo the last removal. */
+export function billsKeyboard(bills: Bill[], removed?: Bill, showAll = false): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  if (showAll) kb.text("🧾 All bills", encode({ type: "billList" })).row();
+  for (const b of bills) {
+    kb.text(`✏️ ${b.name}`, encode({ type: "billEdit", billId: b.id }))
+      .text("🗑️", encode({ type: "billRemove", billId: b.id }))
+      .row();
+  }
+  if (removed) {
+    kb.text(`↩️ Undo removing ${removed.name}`, encode({ type: "billRestore", billId: removed.id }));
+    kb.row();
+  }
+  return kb.text("➕ Add bill", encode({ type: "billAdd" }));
+}
+
+export function billEditKeyboard({ id: billId }: Bill): InlineKeyboard {
+  const field = (f: BillField) => encode({ type: "billField", billId, field: f });
+  return new InlineKeyboard()
+    .text("📝 Name", field("name"))
+    .text("📅 Day", field("day"))
+    .row()
+    .text("⏰ Reminder", field("notice"))
+    .text("💰 Amount", field("amount"))
+    .row()
+    .text("🗓️ Months", field("months"))
+    .text("⬅️ Back", encode({ type: "billList" }));
+}
+
+export const NOTICE_CHOICES = [0, 1, 2, 3, 7] as const;
+
+export function noticeKeyboard(): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  for (const days of NOTICE_CHOICES) {
+    kb.text(days === 0 ? "On the day" : `${days}`, encode({ type: "billNotice", days }));
+  }
+  return kb;
+}
+
+export const noAmountKeyboard = (): InlineKeyboard =>
+  new InlineKeyboard().text("⏭️ No fixed amount", encode({ type: "billNoAmount" }));
+
+/** Twelve toggles, three to a row; a ✓ marks the picked ones. */
+export function monthsKeyboard(picked: number[]): InlineKeyboard {
+  const kb = new InlineKeyboard()
+    .text("Every month", encode({ type: "billMonth", month: 0 }))
+    .row();
+  for (let m = 1; m <= 12; m++) {
+    kb.text(
+      `${picked.includes(m) ? "✓ " : ""}${monthShort(m)}`,
+      encode({ type: "billMonth", month: m }),
+    );
+    if (m % 3 === 0) kb.row();
+  }
+  return kb.text("✅ Done", encode({ type: "billMonthsDone" }));
 }

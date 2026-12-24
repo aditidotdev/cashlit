@@ -22,7 +22,7 @@ import { syncReferenceData } from "../src/ledger/sync";
 import { createReconciler, type Reconciler, type StatementInput } from "../src/reconcile";
 import { createReconcileQueries, type ReconcileQueries } from "../src/reconcile/queries";
 import { bankAccount } from "./helpers/bank-file";
-import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
+import { ME, openTestDb, resetLedger, testDbUrl, USER_A } from "./helpers/test-db";
 
 const cipher = createCipher({ dataKey: "a1".repeat(32), indexKey: "b2".repeat(32) });
 const config = loadAppConfig();
@@ -40,9 +40,9 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
   beforeAll(async () => {
     conn = await openTestDb();
     db = conn.db;
-    repo = createLedgerRepo(db, cipher, config);
-    reconciler = createReconciler(db, cipher, config);
-    queries = createReconcileQueries(db, cipher, config);
+    repo = createLedgerRepo(db, cipher, config, ME);
+    reconciler = createReconciler(db, cipher, config, ME);
+    queries = createReconcileQueries(db, cipher, config, ME);
   });
   afterAll(async () => conn?.close());
   beforeEach(async () => {
@@ -257,9 +257,12 @@ describe.skipIf(!testDbUrl)("split payments (Postgres)", () => {
       const plain = await log(6, 100);
       expect(
         await atCommit(() =>
-          db
-            .insert(transactionParts)
-            .values({ transactionId: plain.id, position: 1, amountPaise: 10_000 }),
+          db.insert(transactionParts).values({
+            userId: USER_A.id,
+            transactionId: plain.id,
+            position: 1,
+            amountPaise: 10_000,
+          }),
         ),
       ).toBe(FIT);
       expect((await repo.get(t.id))?.parts).toMatchObject(shape);

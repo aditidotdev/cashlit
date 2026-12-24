@@ -82,7 +82,10 @@ describe("the timer", () => {
   it("checks at the start, then regularly, until stopped", async () => {
     vi.useFakeTimers();
     const { api, send } = setup(fakeApi());
-    const stop = startNotifier({ api, send, logger }, { reminders: 1000, screenshots: 100 });
+    const stop = startNotifier([1], () => ({ api, send, logger }), {
+      reminders: 1000,
+      screenshots: 100,
+    });
     await vi.advanceTimersByTimeAsync(2500);
     expect(api.getDueNotifications).toHaveBeenCalledTimes(3);
     expect(api.getScreenshotNews).toHaveBeenCalledTimes(26);

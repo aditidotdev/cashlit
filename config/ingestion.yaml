@@ -7,7 +7,7 @@ sources:
     enabled: true
     # Remind once when the last day covered by a statement is this many days ago. 0 = never.
     stale_after_days: 15
-  # Google Pay screenshots shared from the phone. Also needs INGEST_TOKEN in .env.
+  # Google Pay screenshots shared from the phone. Each user also needs a phone token: npm run users -- token LABEL.
   screenshot: { enabled: true }
   # Stage 2C, on hold until bank alerts arrive (DECISIONS.md D-040).
   sms: { enabled: false }

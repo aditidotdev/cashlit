@@ -96,6 +96,8 @@ async function moveEntries(tx: Tx, moved: Record<string, string>): Promise<numbe
       .returning();
     const isSplit = partsBefore.length > 0;
     await tx.insert(auditLog).values({
+      // Category moves cover every user's entries; each change is logged as its owner's.
+      userId: before.userId,
       entityType: "transaction",
       entityId: id,
       action: "update",

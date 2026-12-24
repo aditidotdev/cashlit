@@ -12,7 +12,7 @@ const logger = createLogger("bot", { level: env.LOG_LEVEL });
 const api = createApiClient({ baseUrl: env.API_BASE_URL, token: env.API_INTERNAL_TOKEN });
 const bot = createBot({
   token: env.TELEGRAM_BOT_TOKEN,
-  ownerId: env.ALLOWED_TELEGRAM_USER_ID,
+  allowedIds: env.ALLOWED_TELEGRAM_USER_IDS,
   api,
   logger,
   hashKey: env.LOG_HASH_KEY,
@@ -44,13 +44,12 @@ try {
     allowed_updates: ["message", "callback_query"],
     onStart: (info) => {
       logger.info({ event: "bot_started", mode: "long_polling" }, `@${info.username} started`);
-      stopNotifier = startNotifier({
+      stopNotifier = startNotifier(env.ALLOWED_TELEGRAM_USER_IDS, (telegramId) => ({
         api,
         // In a private chat the chat ID is the user's ID.
-        send: (text, keyboard) =>
-          bot.api.sendMessage(env.ALLOWED_TELEGRAM_USER_ID, text, { reply_markup: keyboard }),
+        send: (text, keyboard) => bot.api.sendMessage(telegramId, text, { reply_markup: keyboard }),
         logger,
-      });
+      }));
     },
   });
 } catch (err) {

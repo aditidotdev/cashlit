@@ -216,6 +216,7 @@ describe("wire formats", () => {
       },
     };
     const client = createApiClient({
+      telegramUser: () => 111,
       baseUrl: "http://127.0.0.1:1",
       token: "t",
       fetchFn: async () => Response.json(body),
@@ -230,6 +231,7 @@ describe("wire formats", () => {
   it("passes on why typed parts were refused", async () => {
     const sums = { parts: "₹480", total: "₹500" };
     const client = createApiClient({
+      telegramUser: () => 111,
       baseUrl: "http://127.0.0.1:1",
       token: "t",
       fetchFn: async () =>

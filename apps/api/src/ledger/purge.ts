@@ -3,7 +3,8 @@ import type { Db } from "../db/client";
 
 /**
  * The only real delete in Cashlit (D-024): empties the ledger, imported bank
- * statements, the audit trail and settings. Categories and accounts stay (they come from config).
+ * statements, the audit trail, settings, budgets and bills, of every user.
+ * Categories and accounts stay (they come from config), and so do the users.
  * Used only by the laptop script `npm run db:purge`, never by the API or bot.
  */
 
@@ -19,6 +20,8 @@ export const PURGED_TABLES = [
   "notifications",
   "audit_log",
   "user_settings",
+  "budgets",
+  "bills",
 ] as const;
 export type LedgerCounts = Record<(typeof PURGED_TABLES)[number], number>;
 

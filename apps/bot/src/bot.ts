@@ -1,17 +1,19 @@
 import { hashForLog, type Logger } from "@cashlit/shared";
 import { Bot, type BotConfig, type Context } from "grammy";
 import type { ApiClient } from "./api-client";
-import { ownerOnly } from "./auth";
+import { allowedUsersOnly } from "./auth";
 import { registerCallbacks } from "./handlers/callbacks";
 import { registerCommands } from "./handlers/commands";
 import { registerExportCommands } from "./handlers/export";
 import { registerMessageHandlers } from "./handlers/messages";
+import { registerPlanCommands } from "./handlers/plans";
 import type { HandlerDeps } from "./handlers/shared";
 import { PendingInput } from "./pending";
 
 export interface BotDeps {
   token: string;
-  ownerId: number;
+  /** Telegram IDs that may use the bot (ALLOWED_TELEGRAM_USER_IDS). */
+  allowedIds: readonly number[];
   api: ApiClient;
   logger: Logger;
   hashKey: string;
@@ -27,7 +29,7 @@ export function createBot(deps: BotDeps): Bot {
 
   // Must stay the FIRST middleware.
   bot.use(
-    ownerOnly(deps.ownerId, ({ reason, fromId, updateType }) => {
+    allowedUsersOnly(new Set(deps.allowedIds), ({ reason, fromId, updateType }) => {
       log.warn(
         {
           event: "unauthorized_update",
@@ -50,6 +52,7 @@ export function createBot(deps: BotDeps): Bot {
   // Order matters: commands, then buttons, then plain text (pending edit or quick log).
   registerCommands(bot, handlerDeps);
   registerExportCommands(bot, handlerDeps);
+  registerPlanCommands(bot, handlerDeps);
   registerCallbacks(bot, handlerDeps);
   registerMessageHandlers(bot, handlerDeps);
 

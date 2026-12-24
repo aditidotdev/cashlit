@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { createCategoriser } from "../categorise";
 import { type AppConfig, accountForMethod } from "../config";
 import type { FieldCipher } from "../crypto";
@@ -21,6 +22,7 @@ import {
   type Executor,
   PURPOSE as LEDGER_PURPOSE,
 } from "../ledger/repo";
+import type { UserScope } from "../users";
 import type { StatementInput, StatementLineInput } from "./chain";
 import { type Coverage, coveredUpTo, isFullyCovered } from "./coverage";
 import { type Day, dayOf, noonOf, shiftDay, startOfDay } from "./days";
@@ -46,16 +48,24 @@ const PURPOSE = {
 } as const;
 /** The parser's "I don't know" payment method: never replaces what the owner chose. */
 const UNKNOWN_METHOD = "other";
-/** Any constant: all reconciling waits in one line. */
+/** With the user's id: each user's reconciling waits in its own line. */
 const LOCK_KEY = 4_201;
 
 /**
  * Reconciliation steps inside one open database transaction. Imports and review
  * answers are built from these, so both follow the same rules.
  */
-export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig, actor: Actor) {
-  const repo = createLedgerRepo(tx, cipher, config);
-  const categoriser = createCategoriser(tx, cipher, config, repo);
+export function createStore(
+  tx: Executor,
+  cipher: FieldCipher,
+  config: AppConfig,
+  actor: Actor,
+  user: UserScope,
+) {
+  const repo = createLedgerRepo(tx, cipher, config, user);
+  const categoriser = createCategoriser(tx, cipher, config, repo, user);
+  /** This user's rows of a table. */
+  const own = (t: { userId: AnyPgColumn }) => eq(t.userId, user());
   const rules = config.reconcile;
   const tz = config.ledger.display_timezone;
 
@@ -85,7 +95,9 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     const [row] = await tx
       .select({ at: transactions.occurredAt })
       .from(transactions)
-      .where(and(eq(transactions.source, "manual"), isNull(transactions.deletedAt)))
+      .where(
+        and(own(transactions), eq(transactions.source, "manual"), isNull(transactions.deletedAt)),
+      )
       .orderBy(asc(transactions.occurredAt))
       .limit(1);
     return row ? dayOf(row.at, tz) : null;
@@ -95,7 +107,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     const rows = await tx
       .select()
       .from(statementImports)
-      .where(eq(statementImports.accountId, account))
+      .where(and(own(statementImports), eq(statementImports.accountId, account)))
       .orderBy(asc(statementImports.createdAt));
     return rows.map((r) => ({
       periodStart: r.periodStart,
@@ -111,6 +123,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     const id = randomUUID();
     await tx.insert(statementImports).values({
       id,
+      userId: user(),
       accountId: account,
       accountLast4Enc: cipher.encrypt(s.accountLast4, PURPOSE.last4),
       periodStart: s.periodStart,
@@ -122,6 +135,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
       newLineCount: newLines,
     });
     await tx.insert(auditLog).values({
+      userId: user(),
       entityType: "statement_import",
       entityId: id,
       action: "import",
@@ -150,6 +164,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
       .from(transactions)
       .where(
         and(
+          own(transactions),
           eq(transactions.accountId, account),
           isNull(transactions.deletedAt),
           gte(transactions.occurredAt, startOfDay(from, tz)),
@@ -228,9 +243,10 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     const [after] = await tx
       .update(reviewItems)
       .set({ resolution, resolvedAt: sql`now()` })
-      .where(eq(reviewItems.id, item.id))
+      .where(and(own(reviewItems), eq(reviewItems.id, item.id)))
       .returning();
     await tx.insert(auditLog).values({
+      userId: user(),
       entityType: "review_item",
       entityId: item.id,
       action: "update",
@@ -244,7 +260,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     const [line] = await tx
       .select()
       .from(statementLines)
-      .where(eq(statementLines.id, item.lineId as string));
+      .where(and(own(statementLines), eq(statementLines.id, item.lineId as string)));
     if (!line?.heldDetailsEnc) throw new Error("held line has no details");
     return {
       line,
@@ -263,7 +279,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     await tx
       .update(statementLines)
       .set({ state, transactionId, heldDetailsEnc: null, updatedAt: sql`now()` })
-      .where(eq(statementLines.id, id));
+      .where(and(own(statementLines), eq(statementLines.id, id)));
   }
 
   /** "Yes, same payment." */
@@ -292,7 +308,9 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
       .from(reviewItems)
       .innerJoin(transactions, eq(transactions.id, reviewItems.transactionId))
       .leftJoin(statementLines, eq(statementLines.id, reviewItems.lineId))
-      .where(and(isNull(reviewItems.resolvedAt), isNull(transactions.deletedBatch)));
+      .where(
+        and(own(reviewItems), isNull(reviewItems.resolvedAt), isNull(transactions.deletedBatch)),
+      );
     for (const { item, entry, line } of open) {
       const gone = entry.deletedAt !== null || entry.accountId !== account;
       if (item.kind === "not_in_statement") {
@@ -314,6 +332,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
       .from(reviewItems)
       .where(
         and(
+          own(reviewItems),
           isNull(reviewItems.resolvedAt),
           eq(reviewItems.kind, "not_in_statement"),
           eq(reviewItems.transactionId, transactionId),
@@ -338,6 +357,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
           .from(reviewItems)
           .where(
             and(
+              own(reviewItems),
               eq(reviewItems.kind, "not_in_statement"),
               or(isNull(reviewItems.resolvedAt), eq(reviewItems.resolution, "keep")),
             ),
@@ -353,7 +373,9 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     if (missing.length > 0) {
       await tx
         .insert(reviewItems)
-        .values(missing.map((e) => ({ kind: "not_in_statement", transactionId: e.id })));
+        .values(
+          missing.map((e) => ({ userId: user(), kind: "not_in_statement", transactionId: e.id })),
+        );
     }
     return missing.length;
   }
@@ -366,7 +388,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
       .select({ identifiers: payees.rawIdentifiersEnc })
       .from(transactions)
       .innerJoin(payees, eq(payees.id, transactions.payeeId))
-      .where(eq(transactions.id, copyId));
+      .where(and(own(transactions), eq(transactions.id, copyId)));
     const upiIds: string[] = payee?.identifiers
       ? JSON.parse(cipher.decrypt(payee.identifiers, LEDGER_PURPOSE.payeeIdentifiers))
       : [];
@@ -385,7 +407,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
     const [row] = await tx
       .select({ outcome: categoryGuesses.outcome })
       .from(categoryGuesses)
-      .where(eq(categoryGuesses.transactionId, transactionId));
+      .where(and(own(categoryGuesses), eq(categoryGuesses.transactionId, transactionId)));
     return row?.outcome === "open";
   }
 
@@ -410,6 +432,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
       .from(reviewItems)
       .where(
         and(
+          own(reviewItems),
           inArray(
             reviewItems.transactionId,
             entries.map((e) => e.id),
@@ -436,6 +459,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
       .innerJoin(transactions, eq(transactions.id, statementLines.transactionId))
       .where(
         and(
+          own(statementLines),
           eq(statementLines.accountId, account),
           eq(statementLines.state, "added"),
           inArray(
@@ -489,7 +513,7 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
           isHistory: false,
           updatedAt: sql`now()`,
         })
-        .where(eq(statementLines.id, line.id));
+        .where(and(own(statementLines), eq(statementLines.id, line.id)));
       if (!copy.deletedAt) await repo.softDelete(copy.id, actor);
       await closeAnswered(entry.id);
       linked++;
@@ -510,15 +534,16 @@ export function createStore(tx: Executor, cipher: FieldCipher, config: AppConfig
   /** Like lock(), but returns false instead of waiting. */
   async function tryLock(): Promise<boolean> {
     const [row] = await tx.execute<{ ok: boolean }>(
-      sql`select pg_try_advisory_xact_lock(${LOCK_KEY}) as ok`,
+      sql`select pg_try_advisory_xact_lock(${LOCK_KEY}, hashtext(${user()})) as ok`,
     );
     return row?.ok === true;
   }
 
   return {
     repo,
+    user,
     tryLock,
-    lock: () => tx.execute(sql`select pg_advisory_xact_lock(${LOCK_KEY})`),
+    lock: () => tx.execute(sql`select pg_advisory_xact_lock(${LOCK_KEY}, hashtext(${user()}))`),
     categorise: categoriser.run,
     accountId,
     startDay,

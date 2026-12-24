@@ -22,12 +22,6 @@ export const apiEnvSchema = z
       .refine(isAllowedBindHost, "must be 127.0.0.1, ::1 or a Tailscale 100.x address"),
     API_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     API_INTERNAL_TOKEN: z.string().min(32, "must be at least 32 characters"),
-    /** For POST /v1/ingest/screenshot only. Empty = that route doesn't exist. */
-    INGEST_TOKEN: z
-      .string()
-      .refine((s) => s === "" || s.length >= 32, "must be at least 32 characters")
-      .transform((s) => (s === "" ? undefined : s))
-      .optional(),
     DATABASE_URL: z.url().refine((u) => u.startsWith("postgres"), "must be a postgres:// URL"),
     LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error"]).default("info"),
     // Field encryption (DECISIONS.md D-016/D-017). Lose these and encrypted notes are gone.
@@ -48,10 +42,6 @@ export const apiEnvSchema = z
   .refine((e) => e.DATA_ENCRYPTION_KEY.toLowerCase() !== e.BLIND_INDEX_KEY.toLowerCase(), {
     path: ["BLIND_INDEX_KEY"],
     message: "must differ from DATA_ENCRYPTION_KEY",
-  })
-  .refine((e) => e.INGEST_TOKEN !== e.API_INTERNAL_TOKEN, {
-    path: ["INGEST_TOKEN"],
-    message: "must differ from API_INTERNAL_TOKEN",
   })
   .refine((e) => (e.SMTP_USER === undefined) === (e.SMTP_APP_PASSWORD === undefined), {
     path: ["SMTP_APP_PASSWORD"],

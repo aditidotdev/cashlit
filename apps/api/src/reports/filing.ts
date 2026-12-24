@@ -16,6 +16,7 @@ export interface FilingStats {
 /** Entries of these days, without the bank's lines from before the owner started logging. */
 export async function filingStats(
   db: Executor,
+  userId: string,
   { start, end }: { start: Date; end: Date },
 ): Promise<FilingStats> {
   // What an entry looked like when it arrived is in the audit log.
@@ -25,11 +26,12 @@ export async function filingStats(
            count(g.transaction_id) as guessed,
            count(*) filter (where g.outcome = 'corrected') as corrected
     from transactions t
-    join audit_log a on a.entity_type = 'transaction'
+    join audit_log a on a.user_id = t.user_id and a.entity_type = 'transaction'
       and a.entity_id = t.id::text and a.action = 'create'
     left join category_guesses g on g.transaction_id = t.id
     left join statement_lines l on l.transaction_id = t.id
-    where t.deleted_at is null
+    where t.user_id = ${userId}::uuid
+      and t.deleted_at is null
       and t.occurred_at >= ${start.toISOString()}::timestamptz
       and t.occurred_at < ${end.toISOString()}::timestamptz
       and a.after ->> 'categoryId' is null

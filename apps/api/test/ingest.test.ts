@@ -15,11 +15,14 @@ import {
   fakeIngestDeps,
   fakeLedgerDeps,
   fakeNotificationDeps,
+  fakePlansDeps,
   fakeReconcileDeps,
+  fakeUsers,
   INGEST_TOKEN,
   NOW,
   sampleView,
   TX_ID,
+  USER_HEADER,
 } from "./helpers/fake-ledger";
 
 const API_TOKEN = "t".repeat(64);
@@ -30,7 +33,7 @@ const PNG = Buffer.concat([
 ]);
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("x")]);
 
-function setup(over: { token?: undefined } | object = {}) {
+function setup(over: { enabled?: boolean } = {}) {
   const lines: string[] = [];
   const ingest = { ...fakeIngestDeps(), ...over };
   const notifications = fakeNotificationDeps();
@@ -44,12 +47,14 @@ function setup(over: { token?: undefined } | object = {}) {
       }),
     }),
     internalToken: API_TOKEN,
+    users: fakeUsers(),
     statusRepo: { getStatus: async () => ({ schemaVersion: "5", dbTime: NOW }) },
     ledger: fakeLedgerDeps(),
     exports: fakeExportDeps(),
     reconcile: fakeReconcileDeps(),
     notifications,
     ingest,
+    plans: fakePlansDeps(),
   });
   const share = (
     payload: Buffer | string | undefined,
@@ -61,6 +66,8 @@ function setup(over: { token?: undefined } | object = {}) {
       payload,
       headers: {
         ...(token ? { authorization: `Bearer ${token}` } : {}),
+        // Ignored by the phone's route: its token alone says whose screenshot it is.
+        ...USER_HEADER,
         ...(type ? { "content-type": type } : {}),
       },
     });
@@ -105,8 +112,8 @@ describe("POST /v1/ingest/screenshot: who may use it", () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it("doesn't exist without a token in .env", async () => {
-    const { share, screenshots } = setup({ token: undefined });
+  it("doesn't exist when screenshots are off", async () => {
+    const { share, screenshots } = setup({ enabled: false });
     expect((await share(PNG)).statusCode).toBe(401);
     expect((await share(PNG, { token: API_TOKEN })).statusCode).toBe(404);
     expect((await share(PNG, { token: "undefined" })).statusCode).toBe(401);
@@ -185,7 +192,7 @@ describe("POST /v1/ingest/screenshot: what it answers", () => {
 });
 
 describe("routes for the bot", () => {
-  const headers = { authorization: `Bearer ${API_TOKEN}` };
+  const headers = { authorization: `Bearer ${API_TOKEN}`, ...USER_HEADER };
 
   it("news about screenshots", async () => {
     const { app, notifier } = setup();
@@ -308,11 +315,8 @@ describe("INGEST_TOKEN", () => {
     DATA_ENCRYPTION_KEY: "a1".repeat(32),
     BLIND_INDEX_KEY: "b2".repeat(32),
   };
-  it("is optional, long enough, and not the API's token", () => {
-    expect(apiEnvSchema.parse(env).INGEST_TOKEN).toBeUndefined();
-    expect(apiEnvSchema.parse({ ...env, INGEST_TOKEN: "" }).INGEST_TOKEN).toBeUndefined();
-    expect(apiEnvSchema.parse({ ...env, INGEST_TOKEN }).INGEST_TOKEN).toBe(INGEST_TOKEN);
-    expect(apiEnvSchema.safeParse({ ...env, INGEST_TOKEN: "short" }).success).toBe(false);
-    expect(apiEnvSchema.safeParse({ ...env, INGEST_TOKEN: API_TOKEN }).success).toBe(false);
+  it("is no longer read from .env: each user has their own (D-047)", () => {
+    const parsed: Record<string, unknown> = apiEnvSchema.parse({ ...env, INGEST_TOKEN });
+    expect(parsed.INGEST_TOKEN).toBeUndefined();
   });
 });

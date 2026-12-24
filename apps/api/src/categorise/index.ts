@@ -10,6 +10,7 @@ import {
   type LedgerRepo,
   PURPOSE,
 } from "../ledger/repo";
+import type { UserScope } from "../users";
 
 /**
  * Files entries that have no category, by rules only (D-044). In this order:
@@ -71,6 +72,7 @@ export function createCategoriser(
   cipher: FieldCipher,
   config: AppConfig,
   repo: LedgerRepo,
+  user: UserScope,
 ) {
   const memory = config.categorise.payee_memory;
   const text = createTextCategoriser(config);
@@ -96,7 +98,8 @@ export function createCategoriser(
         from transactions t
         join payees p on p.id = t.payee_id
         left join category_guesses g on g.transaction_id = t.id
-        where t.deleted_at is null
+        where t.user_id = ${user()}::uuid
+          and t.deleted_at is null
           and t.category_id is not null
           and (g.outcome is null or g.outcome <> 'open')
       ) latest
@@ -133,6 +136,7 @@ export function createCategoriser(
         .leftJoin(categoryGuesses, eq(categoryGuesses.transactionId, transactions.id))
         .where(
           and(
+            eq(transactions.userId, user()),
             isNull(transactions.deletedAt),
             eq(transactions.status, "unconfirmed"),
             sql`(

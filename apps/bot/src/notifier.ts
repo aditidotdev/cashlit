@@ -3,6 +3,7 @@ import type { InlineKeyboard } from "grammy";
 import type { ApiClient } from "./api-client";
 import { mainKeyboard, reportKeyboard } from "./keyboards";
 import { reminderText, screenshotText } from "./messages";
+import { runAsTelegramUser } from "./user";
 
 const REMINDERS_EVERY_MS = 5 * 60 * 1000;
 /** The owner is waiting for this one. It is a small query on the same machine. */
@@ -84,19 +85,28 @@ export const createScreenshotCheck = (deps: NotifierDeps) =>
     deps,
   );
 
-/** Checks now and then regularly. Returns a function that stops it. */
+/**
+ * Checks now and then regularly, for each user on their own (D-047): each one's
+ * checks ask the API as that user, and send to that user's chat only.
+ * Returns a function that stops it.
+ */
 export function startNotifier(
-  deps: NotifierDeps,
+  telegramIds: readonly number[],
+  depsFor: (telegramId: number) => NotifierDeps,
   every = { reminders: REMINDERS_EVERY_MS, screenshots: SCREENSHOTS_EVERY_MS },
 ): () => void {
-  const timers = (
-    [
-      [createReminderCheck(deps), every.reminders],
-      [createScreenshotCheck(deps), every.screenshots],
-    ] as const
-  ).map(([check, ms]) => {
-    void check();
-    return setInterval(() => void check(), ms);
+  const timers = telegramIds.flatMap((telegramId) => {
+    const deps = depsFor(telegramId);
+    return (
+      [
+        [createReminderCheck(deps), every.reminders],
+        [createScreenshotCheck(deps), every.screenshots],
+      ] as const
+    ).map(([check, ms]) => {
+      const run = () => void runAsTelegramUser(telegramId, check);
+      run();
+      return setInterval(run, ms);
+    });
   });
   return () => timers.forEach(clearInterval);
 }

@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { AppConfig } from "./config";
 import type { FieldCipher } from "./crypto";
 import type { Db } from "./db/client";
@@ -7,6 +8,7 @@ import { type IssueReason, partialFieldsSchema } from "./ingest/parser";
 import { ISSUE_FIELDS_PURPOSE } from "./ingest/screenshot";
 import { type PeriodBounds, periodBounds } from "./ledger/periods";
 import { createLedgerRepo, LedgerError, type Summary, type TransactionView } from "./ledger/repo";
+import { type Budget, createPlansRepo } from "./plans";
 import { coveredUpTo } from "./reconcile/coverage";
 import { type Day, dayOf, daysBetween, noonOf } from "./reconcile/days";
 import { createReconcileQueries } from "./reconcile/queries";
@@ -23,6 +25,7 @@ import {
   previousPeriod,
   weeklyReportDue,
 } from "./reports/schedule";
+import type { UserScope } from "./users";
 
 /**
  * Messages the bot sends on its own. The bot asks every few minutes what is
@@ -39,7 +42,7 @@ export interface StatementStale {
 
 /** One category's budget for a month, and what is spent of it. */
 export interface BudgetStatus {
-  category: { slug: string; name: string; emoji: string };
+  category: { id: number; slug: string; name: string; emoji: string };
   spentPaise: number;
   budgetPaise: number;
   percent: number;
@@ -52,7 +55,7 @@ export interface BudgetAlert extends BudgetStatus {
   day: Day;
 }
 
-export interface BillReminder extends Omit<BillDue, "slug"> {
+export interface BillReminder extends Omit<BillDue, "id"> {
   kind: "bill_due";
 }
 
@@ -115,6 +118,20 @@ export interface Notifier {
   markSent(id: number): Promise<void>;
 }
 
+/** Each budget with what is spent of it in `month`. */
+export function budgetStatuses(budgets: Budget[], month: Summary): BudgetStatus[] {
+  const spent = new Map(month.debit.byCategory.map((l) => [l.category?.slug, l.totalPaise]));
+  return budgets.map(({ category, amountPaise: budgetPaise }) => {
+    const spentPaise = spent.get(category.slug) ?? 0;
+    return {
+      category,
+      spentPaise,
+      budgetPaise,
+      percent: percentUsed(spentPaise, budgetPaise),
+    };
+  });
+}
+
 /** `from` is inside the quiet time, `to` is not; it may run past midnight. */
 export function isQuiet(
   now: Date,
@@ -137,12 +154,20 @@ export function staleStatement(
     : null;
 }
 
-export function createNotifier(db: Db, cipher: FieldCipher, config: AppConfig): Notifier {
+/** `user`'s reminders and news only (D-047). The bot asks for each of its users in turn. */
+export function createNotifier(
+  db: Db,
+  cipher: FieldCipher,
+  config: AppConfig,
+  user: UserScope,
+): Notifier {
   const { display_timezone: tz, week_starts_on } = config.ledger;
   const { sources, quiet_hours } = config.ingestion;
   const { reminders } = config;
-  const repo = createLedgerRepo(db, cipher, config);
-  const queries = createReconcileQueries(db, cipher, config);
+  const repo = createLedgerRepo(db, cipher, config, user);
+  const queries = createReconcileQueries(db, cipher, config, user);
+  const plans = createPlansRepo(db, cipher, config, user);
+  const own = (t: { userId: AnyPgColumn }) => eq(t.userId, user());
 
   async function newsFor(kind: string, payload: unknown): Promise<ScreenshotNews | null> {
     const { transactionId, typedToo, issueId } = payload as {
@@ -154,7 +179,7 @@ export function createNotifier(db: Db, cipher: FieldCipher, config: AppConfig): 
       const [issue] = await db
         .select()
         .from(ingestionIssues)
-        .where(eq(ingestionIssues.id, issueId as string));
+        .where(and(own(ingestionIssues), eq(ingestionIssues.id, issueId as string)));
       if (!issue) return null;
       const { amountPaise, occurredAt } = partialFieldsSchema.parse(
         JSON.parse(cipher.decrypt(issue.fieldsEnc, ISSUE_FIELDS_PURPOSE)),
@@ -175,25 +200,9 @@ export function createNotifier(db: Db, cipher: FieldCipher, config: AppConfig): 
 
   const covered = () =>
     db.transaction(async (tx) => {
-      const store = createStore(tx, cipher, config, "system");
+      const store = createStore(tx, cipher, config, "system", user);
       return coveredUpTo(await store.files(await store.accountId()));
     });
-
-  /** Every budget, in the order of the file. */
-  function budgetStatuses(month: Summary): BudgetStatus[] {
-    const spent = new Map(month.debit.byCategory.map((l) => [l.category?.slug, l.totalPaise]));
-    return Object.entries(config.budgets.monthly_paise).flatMap(([slug, budgetPaise]) => {
-      const category = config.categories.categories.find((c) => c.slug === slug);
-      if (!category) return [];
-      const spentPaise = spent.get(slug) ?? 0;
-      return {
-        category: { slug, name: category.name, emoji: category.emoji },
-        spentPaise,
-        budgetPaise,
-        percent: percentUsed(spentPaise, budgetPaise),
-      };
-    });
-  }
 
   async function report(
     kind: PeriodReport["kind"],
@@ -212,9 +221,9 @@ export function createNotifier(db: Db, cipher: FieldCipher, config: AppConfig): 
       kind,
       summary,
       previousSpentPaise: previous.count === 0 ? null : previous.debit.totalPaise,
-      budgets: budgetStatuses(month),
+      budgets: budgetStatuses(await plans.listBudgets(), month),
       coveredUpTo: await covered(),
-      filing: await filingStats(db, bounds),
+      filing: await filingStats(db, user(), bounds),
       toReview: remaining,
     };
   }
@@ -226,13 +235,15 @@ export function createNotifier(db: Db, cipher: FieldCipher, config: AppConfig): 
     const ready = (dedupeKey: string, reminder: Reminder) =>
       found.push({ kind: reminder.kind, dedupeKey, build: async () => reminder });
 
-    for (const { slug, ...bill } of billsDue(today, config.bills, reminders.bills.late_days)) {
-      ready(`bill_due:${slug}:${bill.dueDay}`, { kind: "bill_due", ...bill });
+    const bills = billsDue(today, await plans.listBills(), reminders.bills.late_days);
+    for (const { id, ...bill } of bills) {
+      ready(`bill_due:${id}:${bill.dueDay}`, { kind: "bill_due", ...bill });
     }
 
-    if (Object.keys(config.budgets.monthly_paise).length > 0) {
+    const budgets = await plans.listBudgets();
+    if (budgets.length > 0) {
       const month = periodBounds("month", now, tz);
-      for (const b of budgetStatuses(await repo.summary(month))) {
+      for (const b of budgetStatuses(budgets, await repo.summary(month))) {
         const level = budgetLevel(b.percent, today, month, reminders.budget_alerts);
         if (level === null) continue;
         const key = `budget_alert:${b.category.slug}:${month.firstDay}:${level}`;
@@ -265,7 +276,13 @@ export function createNotifier(db: Db, cipher: FieldCipher, config: AppConfig): 
       const rows = await db
         .select()
         .from(notifications)
-        .where(and(inArray(notifications.kind, [...INSTANT_KINDS]), isNull(notifications.sentAt)))
+        .where(
+          and(
+            own(notifications),
+            inArray(notifications.kind, [...INSTANT_KINDS]),
+            isNull(notifications.sentAt),
+          ),
+        )
         .orderBy(asc(notifications.id))
         .limit(INSTANT_BATCH);
       const news: InstantNotification[] = [];
@@ -283,13 +300,17 @@ export function createNotifier(db: Db, cipher: FieldCipher, config: AppConfig): 
       const byKey = new Map(candidates.map((c) => [c.dedupeKey, c]));
       await db
         .insert(notifications)
-        .values(candidates.map(({ kind, dedupeKey }) => ({ kind, dedupeKey })))
-        .onConflictDoNothing({ target: notifications.dedupeKey });
+        .values(candidates.map(({ kind, dedupeKey }) => ({ userId: user(), kind, dedupeKey })))
+        .onConflictDoNothing({ target: [notifications.userId, notifications.dedupeKey] });
       const unsent = await db
         .select({ id: notifications.id, dedupeKey: notifications.dedupeKey })
         .from(notifications)
         .where(
-          and(inArray(notifications.dedupeKey, [...byKey.keys()]), isNull(notifications.sentAt)),
+          and(
+            own(notifications),
+            inArray(notifications.dedupeKey, [...byKey.keys()]),
+            isNull(notifications.sentAt),
+          ),
         )
         .orderBy(asc(notifications.id));
       const due: DueNotification[] = [];
@@ -304,7 +325,7 @@ export function createNotifier(db: Db, cipher: FieldCipher, config: AppConfig): 
       const [row] = await db
         .update(notifications)
         .set({ sentAt: sql`coalesce(${notifications.sentAt}, now())` })
-        .where(eq(notifications.id, id))
+        .where(and(own(notifications), eq(notifications.id, id)))
         .returning({ id: notifications.id });
       if (!row) throw new LedgerError("not_found");
     },

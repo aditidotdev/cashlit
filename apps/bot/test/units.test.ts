@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type Action, decode, encode } from "../src/callback-data";
 import { whenLabel } from "../src/messages";
 import { PENDING_TTL_MS, PendingInput } from "../src/pending";
+import { runAsTelegramUser } from "../src/user";
 import { TX } from "./helpers";
 
 describe("callback data", () => {
@@ -89,19 +90,32 @@ describe("whenLabel (IST)", () => {
 });
 
 describe("PendingInput", () => {
-  it("holds one value until cleared or expired", () => {
-    let t = 0;
-    const p = new PendingInput(() => t);
-    expect(p.peek()).toBeNull();
-    p.set({ kind: "amount", txId: TX, chatId: 1, messageId: 2 });
-    expect(p.peek()?.kind).toBe("amount");
-    t = PENDING_TTL_MS - 1;
-    expect(p.peek()).not.toBeNull();
-    t = PENDING_TTL_MS;
-    expect(p.peek()).toBeNull();
-    expect(p.clear()).toBe(false);
-    p.set({ kind: "note", txId: TX, chatId: 1, messageId: 2 });
-    expect(p.clear()).toBe(true);
-    expect(p.peek()).toBeNull();
+  it("keeps one slot per user (D-047)", () => {
+    const p = new PendingInput(() => 0);
+    runAsTelegramUser(1, () => p.set({ kind: "note", txId: TX, chatId: 1, messageId: 2 }));
+    expect(runAsTelegramUser(2, () => p.peek())).toBeNull();
+    expect(runAsTelegramUser(2, () => p.clear())).toBe(false);
+    expect(runAsTelegramUser(1, () => p.peek()?.kind)).toBe("note");
   });
+
+  it("refuses to work for nobody", () => {
+    expect(() => new PendingInput().peek()).toThrow("no Telegram user in scope");
+  });
+
+  it("holds one value until cleared or expired", () =>
+    runAsTelegramUser(1, () => {
+      let t = 0;
+      const p = new PendingInput(() => t);
+      expect(p.peek()).toBeNull();
+      p.set({ kind: "amount", txId: TX, chatId: 1, messageId: 2 });
+      expect(p.peek()?.kind).toBe("amount");
+      t = PENDING_TTL_MS - 1;
+      expect(p.peek()).not.toBeNull();
+      t = PENDING_TTL_MS;
+      expect(p.peek()).toBeNull();
+      expect(p.clear()).toBe(false);
+      p.set({ kind: "note", txId: TX, chatId: 1, messageId: 2 });
+      expect(p.clear()).toBe(true);
+      expect(p.peek()).toBeNull();
+    }));
 });

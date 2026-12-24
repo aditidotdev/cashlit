@@ -19,10 +19,12 @@ export const COMMANDS = [
   { command: "month", description: "This month's totals" },
   { command: "review", description: "Answer open questions, one at a time" },
   { command: "status", description: "Statement coverage and open questions" },
+  { command: "budgets", description: "Monthly budgets per category" },
+  { command: "bills", description: "Bills to be reminded of" },
   { command: "export", description: "Email yourself a CSV of everything" },
   { command: "delete_all", description: "Delete every entry (with undo)" },
   { command: "help", description: "How to log expenses" },
-  { command: "cancel", description: "Stop an edit in progress" },
+  { command: "cancel", description: "Stop an edit or a step in progress" },
 ] as const;
 
 export function registerCommands(bot: Bot, deps: HandlerDeps): void {

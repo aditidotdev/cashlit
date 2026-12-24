@@ -15,7 +15,7 @@ import { ingestionSchema } from "../src/config/ingestion";
 import { ledgerSchema } from "../src/config/ledger";
 import { quicklogSchema } from "../src/config/quicklog";
 import { reconcileSchema } from "../src/config/reconcile";
-import { billsSchema, budgetsSchema, remindersSchema } from "../src/config/reminders";
+import { remindersSchema } from "../src/config/reminders";
 
 /** A fresh, mutable copy of a real config file's raw YAML. */
 // biome-ignore lint/suspicious/noExplicitAny: test fixtures are mutated freely
@@ -34,8 +34,8 @@ function realConfig(): AppConfig {
     ingestion: parseConfig(raw("ingestion.yaml"), ingestionSchema, "ingestion.yaml"),
     categorise: parseConfig(raw("categorise.yaml"), categoriseSchema, "categorise.yaml"),
     reminders: parseConfig(raw("reminders.yaml"), remindersSchema, "reminders.yaml"),
-    budgets: parseConfig(raw("budgets.example.yaml"), budgetsSchema, "budgets.example.yaml"),
-    bills: parseConfig(raw("bills.example.yaml"), billsSchema, "bills.example.yaml"),
+    budgets: { monthly_paise: {} },
+    bills: { bills: {} },
   };
 }
 

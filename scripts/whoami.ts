@@ -1,6 +1,6 @@
 /**
- * One-off setup helper: prints YOUR Telegram user ID so you can put it in
- * .env as ALLOWED_TELEGRAM_USER_ID.
+ * Setup helper: prints the Telegram user ID of whoever messages the bot, for
+ * ALLOWED_TELEGRAM_USER_IDS in .env and `npm run users -- add`.
  *
  *   npm run whoami     then send any message to your bot from your phone.
  *
@@ -23,7 +23,8 @@ bot.on("message", async (ctx) => {
     ctx.chat.type,
     ctx.chat.type === "private" ? "(good)" : "(use a private chat)",
   );
-  console.log("\nPut it in .env as: ALLOWED_TELEGRAM_USER_ID=<that number>\n");
+  console.log("\nAdd it to ALLOWED_TELEGRAM_USER_IDS in .env (comma-separated), and run:");
+  console.log("  npm run users -- add LABEL <that number>\n");
   await bot.stop();
 });
 

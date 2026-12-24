@@ -2,9 +2,16 @@ import { vi } from "vitest";
 import { loadAppConfig } from "../../src/config";
 import type { ScreenshotIngest } from "../../src/ingest/screenshot";
 import { createQuickLogParser } from "../../src/ledger/quicklog";
-import type { CategoryRef, LedgerRepo, Summary, TransactionView } from "../../src/ledger/repo";
+import {
+  type CategoryRef,
+  LedgerError,
+  type LedgerRepo,
+  type Summary,
+  type TransactionView,
+} from "../../src/ledger/repo";
 import type { Mailer } from "../../src/mailer";
 import type { Notifier } from "../../src/notifications";
+import type { PlansRepo } from "../../src/plans";
 import type { ImportReport, Reconciler } from "../../src/reconcile";
 import type { ReconcileQueries } from "../../src/reconcile/queries";
 import type { LedgerRouteDeps } from "../../src/routes/ledger";
@@ -158,6 +165,19 @@ export function fakeNotificationDeps() {
 }
 
 export const INGEST_TOKEN = "i".repeat(64);
+/** The one user the fakes know, as the bot names them. */
+export const TELEGRAM_ID = 111;
+export const USER_ID = "00000000-0000-4000-8000-00000000000a";
+/** Headers of a request from the bot for that user. */
+export const USER_HEADER = { "x-cashlit-user": String(TELEGRAM_ID) };
+
+/** Knows one user: Telegram ID 111, whose phone token is INGEST_TOKEN. */
+export function fakeUsers(userId = USER_ID) {
+  return {
+    idForTelegram: vi.fn(async (id: number) => (id === TELEGRAM_ID ? userId : null)),
+    idForIngestToken: vi.fn(async (token: string) => (token === INGEST_TOKEN ? userId : null)),
+  };
+}
 
 /** The phone's route is on, and every screenshot is saved. */
 export function fakeIngestDeps() {
@@ -165,5 +185,24 @@ export function fakeIngestDeps() {
     ingest: vi.fn<ScreenshotIngest["ingest"]>(async () => ({ result: "saved" })),
     dismiss: vi.fn<ScreenshotIngest["dismiss"]>(async () => ({ changed: true })),
   } satisfies ScreenshotIngest;
-  return { token: INGEST_TOKEN as string | undefined, screenshots };
+  return { enabled: true, screenshots };
+}
+
+/** No budgets or bills; changes are refused as not found. */
+export function fakePlansDeps() {
+  const missing = async (): Promise<never> => {
+    throw new LedgerError("not_found");
+  };
+  const plans = {
+    listBudgets: vi.fn<PlansRepo["listBudgets"]>(async () => []),
+    setBudget: vi.fn<PlansRepo["setBudget"]>(missing),
+    removeBudget: vi.fn<PlansRepo["removeBudget"]>(async () => false),
+    listBills: vi.fn<PlansRepo["listBills"]>(async () => []),
+    addBill: vi.fn<PlansRepo["addBill"]>(missing),
+    updateBill: vi.fn<PlansRepo["updateBill"]>(missing),
+    removeBill: vi.fn<PlansRepo["removeBill"]>(missing),
+    restoreBill: vi.fn<PlansRepo["restoreBill"]>(missing),
+    importFromFiles: vi.fn<PlansRepo["importFromFiles"]>(async () => ({ budgets: 0, bills: 0 })),
+  } satisfies PlansRepo;
+  return { plans };
 }

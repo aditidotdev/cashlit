@@ -9,7 +9,9 @@ import {
   fakeIngestDeps,
   fakeLedgerDeps,
   fakeNotificationDeps,
+  fakePlansDeps,
   fakeReconcileDeps,
+  fakeUsers,
 } from "./helpers/fake-ledger";
 
 const TOKEN = "t".repeat(64);
@@ -22,12 +24,14 @@ function app(repo: StatusRepo) {
   return buildApp({
     logger: silent,
     internalToken: TOKEN,
+    users: fakeUsers(),
     statusRepo: repo,
     ledger: fakeLedgerDeps(),
     exports: fakeExportDeps(),
     reconcile: fakeReconcileDeps(),
     notifications: fakeNotificationDeps(),
     ingest: fakeIngestDeps(),
+    plans: fakePlansDeps(),
   });
 }
 

@@ -11,11 +11,14 @@ import {
   fakeIngestDeps,
   fakeLedgerDeps,
   fakeNotificationDeps,
+  fakePlansDeps,
   fakeReconcileDeps,
   fakeRepo,
+  fakeUsers,
   NOW,
   sampleView,
   TX_ID,
+  USER_HEADER,
 } from "./helpers/fake-ledger";
 
 describe("csvCell", () => {
@@ -130,7 +133,7 @@ describe("mailer", () => {
 });
 
 const TOKEN = "t".repeat(64);
-const AUTH = { authorization: `Bearer ${TOKEN}`, "x-cashlit-actor": "bot" };
+const AUTH = { authorization: `Bearer ${TOKEN}`, "x-cashlit-actor": "bot", ...USER_HEADER };
 
 function setup(opts: { email?: string | null; mailer?: boolean } = {}) {
   const logs: string[] = [];
@@ -147,6 +150,7 @@ function setup(opts: { email?: string | null; mailer?: boolean } = {}) {
       }),
     }),
     internalToken: TOKEN,
+    users: fakeUsers(),
     statusRepo: { getStatus: async () => ({ schemaVersion: "2", dbTime: NOW }) },
     ledger: fakeLedgerDeps(repo),
     exports: {
@@ -156,6 +160,7 @@ function setup(opts: { email?: string | null; mailer?: boolean } = {}) {
     reconcile: fakeReconcileDeps(),
     notifications: fakeNotificationDeps(),
     ingest: fakeIngestDeps(),
+    plans: fakePlansDeps(),
   });
   return { app, repo, ...exportsDeps, logs };
 }

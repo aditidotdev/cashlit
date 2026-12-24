@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lt, or, type SQL, sql } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import type { PostgresJsQueryResultHKT } from "drizzle-orm/postgres-js";
 import { type AppConfig, accountForMethod, flattenCategories, kindFits } from "../config";
@@ -18,6 +18,7 @@ import {
   transactionParts,
   transactions,
 } from "../db/schema";
+import type { UserScope } from "../users";
 import { sumToPaise } from "./money";
 import type { PeriodBounds } from "./periods";
 
@@ -257,8 +258,16 @@ function decodeCursor(cursor: string): { occurredAt: Date; id: string } {
   return { occurredAt, id };
 }
 
-/** `db` may be an open transaction: every write then happens inside it. */
-export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppConfig): LedgerRepo {
+/**
+ * `db` may be an open transaction: every write then happens inside it.
+ * Every read and write is for `user` only (D-047): another user's entry is "not found".
+ */
+export function createLedgerRepo(
+  db: Executor,
+  cipher: FieldCipher,
+  config: AppConfig,
+  user: UserScope,
+): LedgerRepo {
   const limits = config.ledger.limits;
   const methods = new Set(config.ledger.payment_methods);
   const categoryOrder = new Map(
@@ -337,6 +346,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
         parts.map((p, i) => {
           const label = cleanText(p.label, limits.max_note_chars, "label");
           return {
+            userId: user(),
             transactionId,
             position: i + 1,
             amountPaise: p.amountPaise,
@@ -353,7 +363,11 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
       .select()
       .from(transactionParts)
       .where(
-        and(eq(transactionParts.transactionId, transactionId), isNull(transactionParts.deletedAt)),
+        and(
+          eq(transactionParts.userId, user()),
+          eq(transactionParts.transactionId, transactionId),
+          isNull(transactionParts.deletedAt),
+        ),
       )
       .orderBy(asc(transactionParts.position));
 
@@ -373,8 +387,11 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
     const nameHash = cipher.nameHash(name);
     const [row] = await ex
       .insert(payees)
-      .values({ nameHash, displayNameEnc: cipher.encrypt(name, PURPOSE.payeeName) })
-      .onConflictDoUpdate({ target: payees.nameHash, set: { nameHash: sql`excluded.name_hash` } })
+      .values({ userId: user(), nameHash, displayNameEnc: cipher.encrypt(name, PURPOSE.payeeName) })
+      .onConflictDoUpdate({
+        target: [payees.userId, payees.nameHash],
+        set: { nameHash: sql`excluded.name_hash` },
+      })
       .returning({ id: payees.id });
     return row?.id ?? null;
   }
@@ -385,12 +402,16 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
     const [row] = await ex
       .insert(payees)
       .values({
+        userId: user(),
         nameHash,
         displayNameEnc: cipher.encrypt(name, PURPOSE.payeeName),
         rawIdentifiersEnc:
           upiId === null ? null : cipher.encrypt(JSON.stringify([upiId]), PURPOSE.payeeIdentifiers),
       })
-      .onConflictDoUpdate({ target: payees.nameHash, set: { nameHash: sql`excluded.name_hash` } })
+      .onConflictDoUpdate({
+        target: [payees.userId, payees.nameHash],
+        set: { nameHash: sql`excluded.name_hash` },
+      })
       .returning({ id: payees.id });
     if (!row) throw new Error("payee upsert returned nothing");
     return row.id;
@@ -400,7 +421,9 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
     const [line] = await ex
       .select({ id: statementLines.id })
       .from(statementLines)
-      .where(eq(statementLines.transactionId, transactionId));
+      .where(
+        and(eq(statementLines.userId, user()), eq(statementLines.transactionId, transactionId)),
+      );
     return line !== undefined;
   }
 
@@ -416,6 +439,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
     },
   ): Promise<void> {
     await ex.insert(auditLog).values({
+      userId: user(),
       entityType: entry.entityType,
       entityId: entry.entityId,
       action: entry.action,
@@ -435,7 +459,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
     const [after] = await ex
       .update(transactions)
       .set({ ...set, updatedAt: sql`now()` })
-      .where(eq(transactions.id, before.id))
+      .where(mine(eq(transactions.id, before.id)))
       .returning();
     await audit(ex, {
       entityType: "transaction",
@@ -449,6 +473,11 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
 
   // --- reading ---
 
+  /** The condition with "and it is this user's entry". */
+  const mine = (...conditions: (SQL | undefined)[]): SQL =>
+    and(eq(transactions.userId, user()), ...conditions) as SQL;
+
+  /** Callers must filter with `mine(...)`. */
   function viewQuery(ex: Executor) {
     return ex
       .select({
@@ -516,7 +545,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
 
   async function getView(ex: Executor, id: string): Promise<TransactionView | null> {
     if (!UUID.test(id)) return null;
-    const [row] = await viewQuery(ex).where(eq(transactions.id, id));
+    const [row] = await viewQuery(ex).where(mine(eq(transactions.id, id)));
     return row ? toView(row) : null;
   }
 
@@ -529,7 +558,11 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
   /** Locks the row for the rest of the transaction. */
   async function lockRow(ex: Executor, id: string): Promise<TxRow> {
     if (!UUID.test(id)) throw new LedgerError("not_found");
-    const [row] = await ex.select().from(transactions).where(eq(transactions.id, id)).for("update");
+    const [row] = await ex
+      .select()
+      .from(transactions)
+      .where(mine(eq(transactions.id, id)))
+      .for("update");
     if (!row) throw new LedgerError("not_found");
     return row;
   }
@@ -557,6 +590,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
         const [inserted] = await tx
           .insert(transactions)
           .values({
+            userId: user(),
             amountPaise: input.amountPaise,
             direction: input.direction,
             occurredAt: input.occurredAt,
@@ -572,13 +606,13 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
             status: input.status ?? (parts.length > 0 ? partsStatus(parts) : statusFor(categoryId)),
             noteEnc: note === null ? null : cipher.encrypt(note, PURPOSE.note),
           })
-          .onConflictDoNothing({ target: transactions.clientRef })
+          .onConflictDoNothing({ target: [transactions.userId, transactions.clientRef] })
           .returning();
 
         if (!inserted) {
           // Same clientRef seen before (e.g. Telegram redelivered the message): return that row.
           const [existing] = await viewQuery(tx).where(
-            eq(transactions.clientRef, clientRef as string),
+            mine(eq(transactions.clientRef, clientRef as string)),
           );
           if (!existing) throw new Error("conflicting clientRef row vanished");
           return { created: false, transaction: toView(existing) };
@@ -599,7 +633,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
 
     async list(options = {}) {
       const limit = Math.min(Math.max(options.limit ?? 20, 1), limits.max_list_page);
-      const conditions = [isNull(transactions.deletedAt)];
+      const conditions = [eq(transactions.userId, user()), isNull(transactions.deletedAt)];
       if (options.from) conditions.push(gte(transactions.occurredAt, options.from));
       if (options.to) conditions.push(lt(transactions.occurredAt, options.to));
       if (options.cursor) {
@@ -704,6 +738,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
             .set({ outcome: right ? "confirmed" : "corrected", updatedAt: sql`now()` })
             .where(
               and(
+                eq(categoryGuesses.userId, user()),
                 eq(categoryGuesses.transactionId, id),
                 // Confirming a category the owner had picked doesn't make the old guess right.
                 right ? eq(categoryGuesses.outcome, "open") : undefined,
@@ -718,7 +753,13 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
           await tx
             .update(transactionParts)
             .set({ deletedAt: sql`now()`, updatedAt: sql`now()` })
-            .where(and(eq(transactionParts.transactionId, id), isNull(transactionParts.deletedAt)));
+            .where(
+              and(
+                eq(transactionParts.userId, user()),
+                eq(transactionParts.transactionId, id),
+                isNull(transactionParts.deletedAt),
+              ),
+            );
           if (patch.parts) await insertParts(tx, id, patch.parts);
         }
         if (patch.partCategory) {
@@ -729,6 +770,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
             .set({ categoryId: partCategoryId, updatedAt: sql`now()` })
             .where(
               and(
+                eq(transactionParts.userId, user()),
                 eq(transactionParts.transactionId, id),
                 eq(transactionParts.position, position),
                 isNull(transactionParts.deletedAt),
@@ -745,7 +787,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
         const [after] = await tx
           .update(transactions)
           .set({ ...next, updatedAt: sql`now()` })
-          .where(eq(transactions.id, id))
+          .where(mine(eq(transactions.id, id)))
           .returning();
         await audit(tx, {
           entityType: "transaction",
@@ -767,7 +809,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
         await checkCategory(tx, categoryId, before.direction);
         const [guess] = await tx
           .insert(categoryGuesses)
-          .values({ transactionId: id, method, categoryId })
+          .values({ userId: user(), transactionId: id, method, categoryId })
           .onConflictDoNothing()
           .returning({ id: categoryGuesses.transactionId });
         if (!guess) return false;
@@ -798,7 +840,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
       await db
         .update(payees)
         .set({ sameAsId, updatedAt: sql`now()` })
-        .where(and(eq(payees.id, id), isNull(payees.sameAsId)));
+        .where(and(eq(payees.userId, user()), eq(payees.id, id), isNull(payees.sameAsId)));
     },
 
     async softDelete(id, actor) {
@@ -808,7 +850,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
         const [after] = await tx
           .update(transactions)
           .set({ deletedAt: sql`now()`, updatedAt: sql`now()` })
-          .where(eq(transactions.id, id))
+          .where(mine(eq(transactions.id, id)))
           .returning();
         await audit(tx, {
           entityType: "transaction",
@@ -829,7 +871,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
         const [after] = await tx
           .update(transactions)
           .set({ deletedAt: null, deletedBatch: null, updatedAt: sql`now()` })
-          .where(eq(transactions.id, id))
+          .where(mine(eq(transactions.id, id)))
           .returning();
         await audit(tx, {
           entityType: "transaction",
@@ -849,7 +891,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
         const rows = await tx
           .update(transactions)
           .set({ deletedAt: sql`now()`, deletedBatch: batchId, updatedAt: sql`now()` })
-          .where(isNull(transactions.deletedAt))
+          .where(mine(isNull(transactions.deletedAt)))
           .returning({ id: transactions.id });
         // One audit entry for the batch; the rows themselves carry deleted_batch.
         await audit(tx, {
@@ -869,7 +911,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
         const rows = await tx
           .update(transactions)
           .set({ deletedAt: null, deletedBatch: null, updatedAt: sql`now()` })
-          .where(eq(transactions.deletedBatch, batchId))
+          .where(mine(eq(transactions.deletedBatch, batchId)))
           .returning({ id: transactions.id });
         if (rows.length > 0) {
           await audit(tx, {
@@ -886,7 +928,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
 
     async exportRows() {
       const rows = await viewQuery(db)
-        .where(isNull(transactions.deletedAt))
+        .where(mine(isNull(transactions.deletedAt)))
         .orderBy(transactions.occurredAt, transactions.id);
       return rows.map(toView);
     },
@@ -895,7 +937,7 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
       const [row] = await db
         .select({ n: sql<string>`count(*)` })
         .from(transactions)
-        .where(isNull(transactions.deletedAt));
+        .where(mine(isNull(transactions.deletedAt)));
       return Number(row?.n ?? 0);
     },
 
@@ -943,7 +985,8 @@ export function createLedgerRepo(db: Executor, cipher: FieldCipher, config: AppC
         left join ${transactionParts} pt on pt.transaction_id = t.id and pt.deleted_at is null
         left join ${categories} c on c.id = coalesce(pt.category_id, t.category_id)
         left join ${categories} ${parent} on ${parent}.id = c.parent_id
-        where t.deleted_at is null
+        where t.user_id = ${user()}::uuid
+          and t.deleted_at is null
           and t.occurred_at >= ${bounds.start.toISOString()}::timestamptz
           and t.occurred_at < ${bounds.end.toISOString()}::timestamptz
         group by 1, 2, 3, 4, 5, 6

@@ -7,6 +7,7 @@ import { auditLog, ingestionIssues, notifications, transactions } from "../db/sc
 import { type Actor, type Executor, LedgerError } from "../ledger/repo";
 import { dayOf } from "../reconcile/days";
 import { createStore } from "../reconcile/store";
+import type { UserScope } from "../users";
 import type { IssueReason, PartialFields, PaymentFields, ScreenshotParser } from "./parser";
 
 /**
@@ -34,12 +35,15 @@ export function createScreenshotIngest(
   cipher: FieldCipher,
   config: AppConfig,
   parse: ScreenshotParser,
+  user: UserScope,
 ): ScreenshotIngest {
   const tz = config.ledger.display_timezone;
 
   /** `event` makes the key unique: sharing again deserves an answer again. */
   const tell = (tx: Executor, kind: string, payload: Record<string, unknown>) =>
-    tx.insert(notifications).values({ kind, dedupeKey: `${kind}:${randomUUID()}`, payload });
+    tx
+      .insert(notifications)
+      .values({ userId: user(), kind, dedupeKey: `${kind}:${randomUUID()}`, payload });
 
   async function closeIssue(
     tx: Executor,
@@ -50,10 +54,11 @@ export function createScreenshotIngest(
     const closed = await tx
       .update(ingestionIssues)
       .set({ resolution, resolvedAt: sql`now()` })
-      .where(and(where, isNull(ingestionIssues.resolvedAt)))
+      .where(and(eq(ingestionIssues.userId, user()), where, isNull(ingestionIssues.resolvedAt)))
       .returning();
     for (const after of closed) {
       await tx.insert(auditLog).values({
+        userId: user(),
         entityType: "ingestion_issue",
         entityId: after.id,
         action: "update",
@@ -71,7 +76,13 @@ export function createScreenshotIngest(
       .select({ id: transactions.id })
       .from(transactions)
       // Not the amount: the owner may have corrected it, and a UPI ID is used for one payment.
-      .where(and(eq(transactions.refNo, f.refNo), eq(transactions.direction, f.direction)))
+      .where(
+        and(
+          eq(transactions.userId, user()),
+          eq(transactions.refNo, f.refNo),
+          eq(transactions.direction, f.direction),
+        ),
+      )
       .orderBy(sql`${transactions.deletedAt} is not null`, transactions.createdAt)
       .limit(1);
     return row?.id ?? null;
@@ -83,7 +94,7 @@ export function createScreenshotIngest(
     contentKey: string,
     actor: Actor,
   ): Promise<IngestResult> {
-    const store = createStore(tx, cipher, config, actor);
+    const store = createStore(tx, cipher, config, actor, user);
     // Imports and review answers wait here too, so none of them can add the same payment now.
     await store.lock();
     const existing = await known(tx, f);
@@ -140,16 +151,23 @@ export function createScreenshotIngest(
     contentKey: string,
     actor: Actor,
   ): Promise<IngestResult> {
-    await createStore(tx, cipher, config, actor).lock();
+    await createStore(tx, cipher, config, actor, user).lock();
     const [open] = await tx
       .select({ id: ingestionIssues.id })
       .from(ingestionIssues)
-      .where(and(eq(ingestionIssues.contentKey, contentKey), isNull(ingestionIssues.resolvedAt)));
+      .where(
+        and(
+          eq(ingestionIssues.userId, user()),
+          eq(ingestionIssues.contentKey, contentKey),
+          isNull(ingestionIssues.resolvedAt),
+        ),
+      );
     let issueId = open?.id;
     if (issueId === undefined) {
       const [issue] = await tx
         .insert(ingestionIssues)
         .values({
+          userId: user(),
           source: SOURCE,
           reason,
           contentKey,
@@ -159,6 +177,7 @@ export function createScreenshotIngest(
       if (!issue) throw new Error("issue not inserted");
       issueId = issue.id;
       await tx.insert(auditLog).values({
+        userId: user(),
         entityType: "ingestion_issue",
         entityId: issue.id,
         action: "create",
@@ -197,7 +216,7 @@ export function createScreenshotIngest(
         const [issue] = await tx
           .select({ id: ingestionIssues.id })
           .from(ingestionIssues)
-          .where(eq(ingestionIssues.id, issueId));
+          .where(and(eq(ingestionIssues.userId, user()), eq(ingestionIssues.id, issueId)));
         if (!issue) throw new LedgerError("not_found");
         const changed = await closeIssue(tx, eq(ingestionIssues.id, issueId), "dismissed", actor);
         return { changed };

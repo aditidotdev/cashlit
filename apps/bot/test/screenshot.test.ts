@@ -134,6 +134,7 @@ describe("what reaches the bot", () => {
   };
   const client = (body: unknown) =>
     createApiClient({
+      telegramUser: () => 111,
       baseUrl: "http://api",
       token: "t",
       fetchFn: (async () => new Response(JSON.stringify(body))) as typeof fetch,

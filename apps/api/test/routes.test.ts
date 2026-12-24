@@ -8,15 +8,18 @@ import {
   fakeIngestDeps,
   fakeLedgerDeps,
   fakeNotificationDeps,
+  fakePlansDeps,
   fakeReconcileDeps,
   fakeRepo,
+  fakeUsers,
   NOW,
   sampleView,
   TX_ID,
+  USER_HEADER,
 } from "./helpers/fake-ledger";
 
 const TOKEN = "t".repeat(64);
-const AUTH = { authorization: `Bearer ${TOKEN}` };
+const AUTH = { authorization: `Bearer ${TOKEN}`, ...USER_HEADER };
 
 function setup(repo = fakeRepo()) {
   const logs: string[] = [];
@@ -32,12 +35,14 @@ function setup(repo = fakeRepo()) {
   const app = buildApp({
     logger,
     internalToken: TOKEN,
+    users: fakeUsers(),
     statusRepo: { getStatus: async () => ({ schemaVersion: "2", dbTime: NOW }) },
     ledger: fakeLedgerDeps(repo),
     exports: fakeExportDeps(),
     reconcile: fakeReconcileDeps(),
     notifications: fakeNotificationDeps(),
     ingest: fakeIngestDeps(),
+    plans: fakePlansDeps(),
   });
   return { app, repo, logs };
 }

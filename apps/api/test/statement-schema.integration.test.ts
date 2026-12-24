@@ -14,7 +14,7 @@ import {
 } from "../src/db/schema";
 import { syncReferenceData } from "../src/ledger/sync";
 import { seedStatement } from "./helpers/statements";
-import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
+import { openTestDb, resetLedger, testDbUrl, USER_A } from "./helpers/test-db";
 
 describe.skipIf(!testDbUrl)("statement tables (Postgres)", () => {
   let conn: { db: Db; close: () => Promise<void> };
@@ -26,6 +26,7 @@ describe.skipIf(!testDbUrl)("statement tables (Postgres)", () => {
     const [row] = await db
       .insert(transactions)
       .values({
+        userId: USER_A.id,
         amountPaise: 25_000,
         direction: "debit",
         occurredAt: new Date("2026-12-13T06:30:00Z"),
@@ -70,7 +71,7 @@ describe.skipIf(!testDbUrl)("statement tables (Postgres)", () => {
     await seedStatement(db, { transactionId: txId, lineKey: "k" });
     const other = await newTransaction();
     expect(await refused(() => seedStatement(db, { transactionId: other, lineKey: "k" }))).toBe(
-      "statement_lines_line_key_unique",
+      "statement_lines_user_line_key_key",
     );
   });
 
@@ -111,7 +112,9 @@ describe.skipIf(!testDbUrl)("statement tables (Postgres)", () => {
   describe("review items", () => {
     const ask = (values: Partial<typeof reviewItems.$inferInsert>) =>
       refused(() =>
-        db.insert(reviewItems).values({ kind: "not_in_statement", transactionId: txId, ...values }),
+        db
+          .insert(reviewItems)
+          .values({ userId: USER_A.id, kind: "not_in_statement", transactionId: txId, ...values }),
       );
     const resolvedAt = new Date();
 
@@ -137,7 +140,9 @@ describe.skipIf(!testDbUrl)("statement tables (Postgres)", () => {
 
   it("blocks hard DELETE on imports, lines and review items", async () => {
     const { imported, line } = await seedStatement(db, { transactionId: txId });
-    await db.insert(reviewItems).values({ kind: "not_in_statement", transactionId: txId });
+    await db
+      .insert(reviewItems)
+      .values({ userId: USER_A.id, kind: "not_in_statement", transactionId: txId });
     for (const run of [
       () => db.delete(reviewItems),
       () => db.delete(statementLines).where(eq(statementLines.id, line.id)),
@@ -148,15 +153,23 @@ describe.skipIf(!testDbUrl)("statement tables (Postgres)", () => {
   });
 
   it("queues a notification once per dedupe key", async () => {
-    const add = () => db.insert(notifications).values({ kind: "statement_stale", dedupeKey: "k" });
+    const add = () =>
+      db
+        .insert(notifications)
+        .values({ userId: USER_A.id, kind: "statement_stale", dedupeKey: "k" });
     expect(await refused(add)).toBe("accepted");
-    expect(await refused(add)).toBe("notifications_dedupe_key_unique");
+    expect(await refused(add)).toBe("notifications_user_dedupe_key_key");
   });
 
   it("knows the new category kind and audit action", async () => {
     const transfer = { slug: "t", name: "T", emoji: "🔁", kind: "transfer" };
     expect(await refused(() => db.insert(categories).values(transfer))).toBe("accepted");
-    const entry = { entityType: "statement_import", entityId: "x", action: "import" };
+    const entry = {
+      userId: USER_A.id,
+      entityType: "statement_import",
+      entityId: "x",
+      action: "import",
+    };
     expect(await refused(() => db.insert(auditLog).values({ ...entry, actor: "api" }))).toBe(
       "accepted",
     );

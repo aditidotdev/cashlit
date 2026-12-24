@@ -12,15 +12,18 @@ import {
   fakeIngestDeps,
   fakeLedgerDeps,
   fakeNotificationDeps,
+  fakePlansDeps,
   fakeReconcileDeps,
   fakeRepo,
+  fakeUsers,
   NOW,
   sampleView,
   TX_ID,
+  USER_HEADER,
 } from "./helpers/fake-ledger";
 
 const TOKEN = "t".repeat(64);
-const AUTH = { authorization: `Bearer ${TOKEN}`, "x-cashlit-actor": "script" };
+const AUTH = { authorization: `Bearer ${TOKEN}`, "x-cashlit-actor": "script", ...USER_HEADER };
 const REVIEW_ID = "0190a0a0-0000-7000-8000-0000000000aa";
 
 function setup() {
@@ -37,12 +40,14 @@ function setup() {
       }),
     }),
     internalToken: TOKEN,
+    users: fakeUsers(),
     statusRepo: { getStatus: async () => ({ schemaVersion: "3", dbTime: NOW }) },
     ledger: fakeLedgerDeps(fakeRepo()),
     exports: fakeExportDeps(),
     reconcile,
     notifications: fakeNotificationDeps(),
     ingest: fakeIngestDeps(),
+    plans: fakePlansDeps(),
   });
   return { app, logs, ...reconcile };
 }

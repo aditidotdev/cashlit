@@ -2,7 +2,7 @@
   "name": "cashlit",
   "version": "0.0.0",
   "private": true,
-  "description": "Self-hosted, single-user personal finance agent used through Telegram.",
+  "description": "Self-hosted personal finance agent for a few people, used through Telegram.",
   "type": "module",
   "engines": {
     "node": ">=20.12"
@@ -25,6 +25,7 @@
     "db:purge": "tsx scripts/db-purge.ts",
     "export:local": "tsx scripts/export-local.ts",
     "whoami": "tsx scripts/whoami.ts",
+    "users": "tsx scripts/users.ts",
     "statement:inspect": "uv run --project services/parser --locked --group inspect python -m cashlit_parser.statement.inspect",
     "statement:check": "uv run --project services/parser --locked python -m cashlit_parser.statement",
     "statement:import": "tsx scripts/statement-import.ts",

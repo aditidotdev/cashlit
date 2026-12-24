@@ -12,6 +12,7 @@ import {
 } from "../messages";
 import type { Pending } from "../pending";
 import { handleEmailInput } from "./export";
+import { handlePlanInput } from "./plans";
 import { type HandlerDeps, isNotModified } from "./shared";
 
 /**
@@ -29,6 +30,10 @@ export function registerMessageHandlers(bot: Bot, deps: HandlerDeps): void {
     const pending = deps.pending.peek();
     if (pending?.kind === "email") {
       await handleEmailInput(ctx, text, deps);
+      return;
+    }
+    if (pending?.kind === "budget" || pending?.kind === "bill") {
+      await handlePlanInput(ctx, text, pending, deps);
       return;
     }
     if (pending) {

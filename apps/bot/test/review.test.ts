@@ -281,6 +281,7 @@ describe("what the bank says about people stays out of the chat", () => {
   /** The real client, with the API's answer replaced. */
   const answering = (transaction: unknown) =>
     createApiClient({
+      telegramUser: () => 111,
       baseUrl: "http://x",
       token: "t",
       fetchFn: (async (url: string) =>

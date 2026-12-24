@@ -1,11 +1,11 @@
 /**
  * Laptop only: permanently erases every entry, payee, statement line,
- * audit row and setting.
+ * audit row and setting, of every user.
  *
  *   npm run db:purge
  *
  * /delete_all in the bot only hides entries (with undo); this is the real wipe.
- * Categories and accounts stay. There is no undo: export first if unsure
+ * Categories, accounts and the users themselves stay. There is no undo: export first if unsure
  * (npm run export:local). It must be run by hand in a terminal.
  */
 import { createInterface } from "node:readline/promises";
@@ -28,7 +28,9 @@ try {
   const counts = await ledgerCounts(db);
   console.log(`\nDatabase "${name}" holds:`);
   for (const [table, n] of Object.entries(counts)) console.log(`  ${table.padEnd(18)} ${n}`);
-  console.log("\nThis erases all of it for good. Categories and accounts are kept.");
+  console.log(
+    "\nThis erases all of it for good, for every user. Categories, accounts and users are kept.",
+  );
   console.log("Export first if you might want it: npm run export:local\n");
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });

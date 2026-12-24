@@ -16,6 +16,7 @@ import { ISSUE_FIELDS_PURPOSE } from "../ingest/screenshot";
 import { sumToPaise } from "../ledger/money";
 import type { TransactionView } from "../ledger/repo";
 import { type FilingStats, filingStats } from "../reports/filing";
+import type { UserScope } from "../users";
 import { coverageGaps, coveredUpTo, type DayRange } from "./coverage";
 import type { Day } from "./days";
 import { createStore } from "./store";
@@ -98,38 +99,44 @@ const toTally = (row: { count: string; total: string | null } | undefined): Tall
   totalPaise: sumToPaise(row?.total ?? null),
 });
 
+/** For `user` only (D-047). */
 export function createReconcileQueries(
   db: Db,
   cipher: FieldCipher,
   config: AppConfig,
+  user: UserScope,
 ): ReconcileQueries {
   return {
     async status() {
       return db.transaction(async (tx) => {
-        const store = createStore(tx, cipher, config, "system");
+        const store = createStore(tx, cipher, config, "system", user);
         const account = await store.accountId();
         const files = await store.files(account);
         const [latest] = await tx
           .select({ at: max(statementImports.createdAt) })
-          .from(statementImports);
+          .from(statementImports)
+          .where(eq(statementImports.userId, user()));
         const [undone] = await tx
           .select(tally)
           .from(statementLines)
           .innerJoin(transactions, eq(transactions.id, statementLines.transactionId))
-          .where(sql`${transactions.deletedAt} is not null`);
+          .where(
+            and(eq(statementLines.userId, user()), sql`${transactions.deletedAt} is not null`),
+          );
         const [held] = await tx
           .select({
             count: sql<string>`count(*)`,
             total: sql<string | null>`sum(${statementLines.amountPaise})`,
           })
           .from(statementLines)
-          .where(eq(statementLines.state, "held"));
+          .where(and(eq(statementLines.userId, user()), eq(statementLines.state, "held")));
         const [missing] = await tx
           .select(tally)
           .from(reviewItems)
           .innerJoin(transactions, eq(transactions.id, reviewItems.transactionId))
           .where(
             and(
+              eq(reviewItems.userId, user()),
               eq(reviewItems.kind, "not_in_statement"),
               isNull(reviewItems.resolvedAt),
               isNull(transactions.deletedAt),
@@ -150,7 +157,7 @@ export function createReconcileQueries(
 
     async nextReview(after) {
       return db.transaction(async (tx) => {
-        const store = createStore(tx, cipher, config, "system");
+        const store = createStore(tx, cipher, config, "system", user);
         await store.lock();
         await store.settle(await store.accountId());
 
@@ -159,7 +166,13 @@ export function createReconcileQueries(
           .from(reviewItems)
           .innerJoin(transactions, eq(transactions.id, reviewItems.transactionId))
           .leftJoin(statementLines, eq(statementLines.id, reviewItems.lineId))
-          .where(and(isNull(reviewItems.resolvedAt), isNull(transactions.deletedAt)))
+          .where(
+            and(
+              eq(reviewItems.userId, user()),
+              isNull(reviewItems.resolvedAt),
+              isNull(transactions.deletedAt),
+            ),
+          )
           .orderBy(asc(transactions.occurredAt), asc(reviewItems.id));
 
         const skipped = after ? await store.repo.get(after) : null;
@@ -170,6 +183,7 @@ export function createReconcileQueries(
             .leftJoin(statementLines, eq(statementLines.transactionId, transactions.id))
             .where(
               and(
+                eq(transactions.userId, user()),
                 isNull(transactions.deletedAt),
                 which,
                 sql`${statementLines.isHistory} is not true`,
@@ -188,7 +202,12 @@ export function createReconcileQueries(
           ? await tx
               .select({ id: categoryGuesses.transactionId })
               .from(categoryGuesses)
-              .where(eq(categoryGuesses.transactionId, skipped.id))
+              .where(
+                and(
+                  eq(categoryGuesses.userId, user()),
+                  eq(categoryGuesses.transactionId, skipped.id),
+                ),
+              )
           : [];
         const checking = guess !== undefined;
         const uncategorised = checking
@@ -213,7 +232,7 @@ export function createReconcileQueries(
         const issues = await tx
           .select()
           .from(ingestionIssues)
-          .where(isNull(ingestionIssues.resolvedAt))
+          .where(and(eq(ingestionIssues.userId, user()), isNull(ingestionIssues.resolvedAt)))
           .orderBy(asc(ingestionIssues.createdAt));
 
         const remaining = open.length + issues.length + uncategorised.length + guessed.length;
@@ -270,7 +289,10 @@ export function createReconcileQueries(
     },
 
     filing: (now = new Date()) =>
-      filingStats(db, { start: new Date(now.getTime() - FILING_DAYS * 86_400_000), end: now }),
+      filingStats(db, user(), {
+        start: new Date(now.getTime() - FILING_DAYS * 86_400_000),
+        end: now,
+      }),
 
     async sources() {
       const seen = new Map<SourceName, Date | null>(
@@ -278,13 +300,15 @@ export function createReconcileQueries(
           await db
             .select({ source: transactions.source, at: max(transactions.createdAt) })
             .from(transactions)
+            .where(eq(transactions.userId, user()))
             .groupBy(transactions.source)
         ).map((r) => [r.source, r.at]),
       );
       // A statement without new lines still counts as heard from the bank.
       const [file] = await db
         .select({ at: max(statementImports.createdAt) })
-        .from(statementImports);
+        .from(statementImports)
+        .where(eq(statementImports.userId, user()));
       seen.set("statement", file?.at ?? null);
       return SOURCES.map((source) => ({
         source,

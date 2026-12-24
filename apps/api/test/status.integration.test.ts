@@ -15,7 +15,7 @@ describe.skipIf(!testDbUrl)("status repo (Postgres)", () => {
   it("reads schema_version after migrations (migrations are idempotent)", async () => {
     await runMigrations(testDbUrl as string);
     const info = await createStatusRepo(conn.db).getStatus();
-    expect(info.schemaVersion).toBe("6");
+    expect(info.schemaVersion).toBe("8");
     expect(Math.abs(info.dbTime.getTime() - Date.now())).toBeLessThan(60_000);
   });
 });

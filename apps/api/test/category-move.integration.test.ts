@@ -6,7 +6,7 @@ import type { Db } from "../src/db/client";
 import { auditLog, categories, transactions } from "../src/db/schema";
 import { createLedgerRepo, type LedgerRepo, type NewTransaction } from "../src/ledger/repo";
 import { syncReferenceData } from "../src/ledger/sync";
-import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
+import { ME, openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
 
 const cipher = createCipher({ dataKey: "a1".repeat(32), indexKey: "b2".repeat(32) });
 const config = loadAppConfig();
@@ -35,7 +35,7 @@ describe.skipIf(!testDbUrl)("moving entries out of removed categories (Postgres)
   beforeAll(async () => {
     conn = await openTestDb();
     db = conn.db;
-    repo = createLedgerRepo(db, cipher, config);
+    repo = createLedgerRepo(db, cipher, config, ME);
   });
   afterAll(async () => conn?.close());
   beforeEach(async () => {

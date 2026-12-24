@@ -46,15 +46,43 @@ export type ReviewAction =
   /** An unreadable screenshot is dealt with. */
   | { type: "reviewDismiss"; issueId: string };
 
-export type Action = TxAction | BulkAction | ReviewAction;
+export const BILL_FIELDS = ["name", "day", "notice", "amount", "months"] as const;
+export type BillField = (typeof BILL_FIELDS)[number];
+
+/**
+ * Buttons of /budgets and /bills. The steps of adding a bill keep their draft in
+ * PendingInput, so these buttons carry only the choice.
+ */
+export type PlanAction =
+  | { type: "budgetList" }
+  | { type: "budgetAdd" }
+  /** Asks for the amount of this category's budget. */
+  | { type: "budgetPick"; categoryId: number }
+  | { type: "billList" }
+  | { type: "billAdd" }
+  | { type: "billEdit"; billId: string }
+  | { type: "billField"; billId: string; field: BillField }
+  | { type: "billRemove"; billId: string }
+  | { type: "billRestore"; billId: string }
+  | { type: "billNotice"; days: number }
+  | { type: "billNoAmount" }
+  /** 0: every month. */
+  | { type: "billMonth"; month: number }
+  | { type: "billMonthsDone" };
+
+export type Action = TxAction | BulkAction | ReviewAction | PlanAction;
 
 export const isReview = (a: Action): a is ReviewAction => a.type.startsWith("review");
-export const isBulk = (a: Action): a is BulkAction => !isReview(a) && !("txId" in a);
+export const isPlan = (a: Action): a is PlanAction =>
+  a.type.startsWith("budget") || a.type.startsWith("bill");
+export const isBulk = (a: Action): a is BulkAction => !isReview(a) && !isPlan(a) && !("txId" in a);
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const ID = "[1-9][0-9]{0,4}";
 const POSITION = "[1-9][0-9]?";
 const METHOD = "[a-z][a-z0-9_]{0,19}";
+const NOTICE = "[0-9]|1[0-9]|20";
+const MONTH = "[0-9]|1[0-2]";
 const MAX_BYTES = 64;
 
 export function encode(action: Action): string {
@@ -135,6 +163,45 @@ export function encode(action: Action): string {
     case "reviewDismiss":
       data = `rd:${action.issueId}`;
       break;
+    case "budgetList":
+      data = "bg";
+      break;
+    case "budgetAdd":
+      data = "bg:add";
+      break;
+    case "budgetPick":
+      data = `bg:e:${action.categoryId}`;
+      break;
+    case "billList":
+      data = "bl";
+      break;
+    case "billAdd":
+      data = "bl:add";
+      break;
+    case "billEdit":
+      data = `bl:e:${action.billId}`;
+      break;
+    case "billField":
+      data = `bl:f:${action.billId}:${action.field}`;
+      break;
+    case "billRemove":
+      data = `bl:d:${action.billId}`;
+      break;
+    case "billRestore":
+      data = `bl:r:${action.billId}`;
+      break;
+    case "billNotice":
+      data = `bl:n:${action.days}`;
+      break;
+    case "billNoAmount":
+      data = "bl:na";
+      break;
+    case "billMonth":
+      data = `bl:m:${action.month}`;
+      break;
+    case "billMonthsDone":
+      data = "bl:md";
+      break;
   }
   if (Buffer.byteLength(data, "utf8") > MAX_BYTES) throw new Error("callback data over 64 bytes");
   return data;
@@ -210,6 +277,22 @@ const patterns: [RegExp, (m: RegExpExecArray) => Action][] = [
   [new RegExp(`^rb:(${UUID})$`), (m) => ({ type: "reviewBack", txId: m[1] as string })],
   [new RegExp(`^rd:(${UUID})$`), (m) => ({ type: "reviewDismiss", issueId: m[1] as string })],
   [new RegExp(`^rk:(${UUID})$`), (m) => ({ type: "reviewSkip", txId: m[1] as string })],
+  [/^bg$/, () => ({ type: "budgetList" })],
+  [/^bg:add$/, () => ({ type: "budgetAdd" })],
+  [new RegExp(`^bg:e:(${ID})$`), (m) => ({ type: "budgetPick", categoryId: Number(m[1]) })],
+  [/^bl$/, () => ({ type: "billList" })],
+  [/^bl:add$/, () => ({ type: "billAdd" })],
+  [new RegExp(`^bl:e:(${UUID})$`), (m) => ({ type: "billEdit", billId: m[1] as string })],
+  [
+    new RegExp(`^bl:f:(${UUID}):(${BILL_FIELDS.join("|")})$`),
+    (m) => ({ type: "billField", billId: m[1] as string, field: m[2] as BillField }),
+  ],
+  [new RegExp(`^bl:d:(${UUID})$`), (m) => ({ type: "billRemove", billId: m[1] as string })],
+  [new RegExp(`^bl:r:(${UUID})$`), (m) => ({ type: "billRestore", billId: m[1] as string })],
+  [new RegExp(`^bl:n:(${NOTICE})$`), (m) => ({ type: "billNotice", days: Number(m[1]) })],
+  [/^bl:na$/, () => ({ type: "billNoAmount" })],
+  [new RegExp(`^bl:m:(${MONTH})$`), (m) => ({ type: "billMonth", month: Number(m[1]) })],
+  [/^bl:md$/, () => ({ type: "billMonthsDone" })],
 ];
 
 /** Returns the action, or null for anything malformed or unknown. */

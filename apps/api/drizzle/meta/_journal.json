@@ -85,6 +85,27 @@
       "when": 1797276082663,
       "tag": "0011_category_guesses_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797419664035,
+      "tag": "0012_budgets_bills",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797419665448,
+      "tag": "0013_budgets_bills_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798105220037,
+      "tag": "0014_users",
+      "breakpoints": true
     }
   ]
 }

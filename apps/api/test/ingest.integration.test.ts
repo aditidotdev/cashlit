@@ -12,7 +12,7 @@ import { createNotifier, type Notifier } from "../src/notifications";
 import { createReconciler, type Reconciler } from "../src/reconcile";
 import { createReconcileQueries, type ReconcileQueries } from "../src/reconcile/queries";
 import { bankAccount } from "./helpers/bank-file";
-import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
+import { ME, openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
 
 const cipher = createCipher({ dataKey: "a1".repeat(32), indexKey: "b2".repeat(32) });
 const config = loadAppConfig();
@@ -71,11 +71,11 @@ describe.skipIf(!testDbUrl)("screenshots (Postgres)", () => {
   beforeAll(async () => {
     conn = await openTestDb();
     db = conn.db;
-    repo = createLedgerRepo(db, cipher, config);
-    reconciler = createReconciler(db, cipher, config);
-    queries = createReconcileQueries(db, cipher, config);
-    notifier = createNotifier(db, cipher, config);
-    screenshots = createScreenshotIngest(db, cipher, config, async () => parsed);
+    repo = createLedgerRepo(db, cipher, config, ME);
+    reconciler = createReconciler(db, cipher, config, ME);
+    queries = createReconcileQueries(db, cipher, config, ME);
+    notifier = createNotifier(db, cipher, config, ME);
+    screenshots = createScreenshotIngest(db, cipher, config, async () => parsed, ME);
   });
   afterAll(async () => conn?.close());
   beforeEach(async () => {

@@ -12,7 +12,7 @@ import {
   type NewTransaction,
 } from "../src/ledger/repo";
 import { syncReferenceData } from "../src/ledger/sync";
-import { openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
+import { ME, openTestDb, resetLedger, testDbUrl } from "./helpers/test-db";
 
 const cipher = createCipher({ dataKey: "a1".repeat(32), indexKey: "b2".repeat(32) });
 const IST = "Asia/Kolkata";
@@ -27,7 +27,7 @@ describe.skipIf(!testDbUrl)("ledger repository (Postgres)", () => {
   beforeAll(async () => {
     conn = await openTestDb();
     db = conn.db;
-    repo = createLedgerRepo(db, cipher, config);
+    repo = createLedgerRepo(db, cipher, config, ME);
   });
   afterAll(async () => conn?.close());
   beforeEach(async () => {
